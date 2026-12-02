@@ -2,6 +2,7 @@ import 'visor_comprobante.dart';
 import 'reclamos.dart';
 import 'package:printing/printing.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../core/api.dart';
 import '../core/catalogos.dart';
 import 'catalogo.dart';
@@ -684,8 +685,8 @@ class _VerificarComprasState extends State<VerificarCompras> {
 }
 
 /* ------------------------------------------------------ caja chica */
-/// El vendedor abre la caja chica con un monto inicial y la cierra contando el efectivo.
-/// Administración paga desde ella compras pequeñas; aquí se ve cuánto queda.
+/// Caja chica de tienda: se abre con un fondo (puede ser 0), recibe el efectivo que cobra quien la abrió, paga gastos menores
+/// y al cerrarla lo contado pasa a caja grande con su liquidación en PDF para firmar.
 class CajaChica extends StatefulWidget {
   const CajaChica({super.key});
   @override
@@ -726,6 +727,24 @@ class _CajaChicaState extends State<CajaChica> {
   }
 
   double _n(TextEditingController c) => double.tryParse(c.text.replaceAll(',', '.')) ?? -1;
+  static double _m(Object? v) => ((v as num?) ?? 0).toDouble();
+  static String _f(Object? x) { final d = DateTime.tryParse('${x ?? ''}')?.toLocal(); return d == null ? '—' : DateFormat('dd/MM/yyyy HH:mm').format(d); }
+
+  /// Liquidación de la caja (abierta = vista previa; cerrada = con lo contado y la diferencia) para imprimir y firmar.
+  Future<void> _liquidacion(Map<String, dynamic> a) async {
+    final movs = ((a['pagos'] as List?) ?? const []).cast<Map<String, dynamic>>().where((p) => p['estado'] == 'VIGENTE');
+    List<(String, double)> de(String t) => [for (final p in movs.where((p) => p['tipo'] == t)) ('${p['codigo']} · ${p['proveedor']}${p['compra'] == null ? '' : ' (${p['compra']})'}', _m(p['monto']))];
+    final contado = a['montoContado'] == null ? null : _m(a['montoContado']);
+    await compartirLiquidacion(
+      titulo: 'Liquidación de caja chica', archivo: 'liquidacion-${a['codigo']}',
+      datos: [('Caja', '${a['codigo']}'), ('Responsable', '${a['abiertaPor']}'), ('Abierta', _f(a['abiertaEn'])),
+        ('Cerrada', a['cerradaEn'] == null ? 'Abierta (vista previa)' : '${_f(a['cerradaEn'])} · ${a['cerradaPor']}')],
+      secciones: [('Ingresos: cobros en tienda', de('INGRESO'), 'Total cobrado'), ('Egresos: gastos y pagos', de('EGRESO'), 'Total egresos')],
+      resumen: [('Fondo inicial', _m(a['montoInicial']), false), ('(+) Cobros en tienda', _m(a['cobrado']), false), ('(−) Gastos y pagos', _m(a['pagado']), false),
+        ('Saldo esperado', _m(a['saldo']), true), if (contado != null) ('Efectivo contado (pasa a caja grande)', contado, false), if (contado != null) ('Diferencia', contado - _m(a['saldo']), true)],
+      nota: a['observacion'] as String?, firmas: ['Responsable: ${a['abiertaPor']}', 'Recibido por (caja grande)'],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -739,7 +758,7 @@ class _CajaChicaState extends State<CajaChica> {
           if (_error != null) ErrorReintentar(mensaje: _error!, onReintentar: _cargar)
           else if (_datos == null) const Esqueleto(filas: 3)
           else if (a == null) ...[
-            const Text('No tienes una caja abierta. El fondo sale del efectivo de la caja grande; si solo vas a cobrar, puede ser 0.'),
+            const Text('No tienes una caja abierta. El fondo sale del efectivo de la caja grande; puede ser 0. Mientras esté abierta, el efectivo que cobres entra a ella.'),
             const SizedBox(height: 12),
             TextField(controller: _monto, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(labelText: 'Fondo inicial (S/)', prefixIcon: Icon(Icons.payments_outlined))),
@@ -754,16 +773,18 @@ class _CajaChicaState extends State<CajaChica> {
             ),
           ] else ...[
             Text('Disponible ${dinero(saldo)}', style: Theme.of(context).textTheme.headlineSmall),
-            Text('${a['codigo']} · fondo ${dinero(((a['montoInicial'] as num?) ?? 0).toDouble())} · gastos y pagos ${dinero(((a['pagado'] as num?) ?? 0).toDouble())}'),
-            const SizedBox(height: 12),
+            Text('${a['codigo']} · fondo ${dinero(_m(a['montoInicial']))} · cobrado ${dinero(_m(a['cobrado']))} · gastos y pagos ${dinero(_m(a['pagado']))}'),
+            Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => _liquidacion(a), icon: const Icon(Icons.picture_as_pdf_outlined, size: 18), label: const Text('Liquidación PDF'))),
             for (final p in ((a['pagos'] as List?) ?? const []).cast<Map<String, dynamic>>())
               ListTile(dense: true, contentPadding: EdgeInsets.zero,
-                  title: Text(p['compra'] == null ? '${p['proveedor']}' : '${p['proveedor']} · ${p['compra']}'), subtitle: Text('${p['estado']}'.toLowerCase()),
-                  trailing: Text(dinero(((p['monto'] as num?) ?? 0).toDouble()))),
+                  title: Text(p['compra'] == null ? '${p['proveedor']}' : '${p['proveedor']} · ${p['compra']}'),
+                  subtitle: Text('${p['tipo'] == 'INGRESO' ? 'cobro ${p['codigo']}' : '${p['codigo']}'}${p['estado'] == 'VIGENTE' ? '' : ' · anulado'}'),
+                  trailing: Text('${p['tipo'] == 'INGRESO' ? '+' : '−'} ${dinero(_m(p['monto']))}',
+                      style: TextStyle(fontWeight: FontWeight.w600, color: p['estado'] != 'VIGENTE' ? TantaColors.textMuted : p['tipo'] == 'INGRESO' ? TantaColors.stateOk : null))),
             const Divider(height: 28),
             Text('Cerrar caja', style: Theme.of(context).textTheme.titleMedium),
             const Padding(padding: EdgeInsets.only(top: 4, bottom: 8),
-                child: Text('Cuenta el efectivo que queda: vuelve a la caja grande y la diferencia queda registrada.', style: TextStyle(fontSize: 12.5, color: TantaColors.textMuted))),
+                child: Text('Cuenta el efectivo que queda: pasa a la caja grande, la diferencia queda registrada y se genera la liquidación para firmar.', style: TextStyle(fontSize: 12.5, color: TantaColors.textMuted))),
             TextField(controller: _contado, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(labelText: 'Efectivo contado (S/)',
                     helperText: _n(_contado) >= 0 ? 'Diferencia ${dinero(_n(_contado) - saldo)}' : 'Esperado ${dinero(saldo)}')),
@@ -774,7 +795,11 @@ class _CajaChicaState extends State<CajaChica> {
                 _contado.clear();
                 _obs.clear();
                 final dif = ((r['diferencia'] as num?) ?? 0).toDouble();
-                return dif == 0 ? 'Caja cerrada sin diferencias: el efectivo volvió a caja grande' : 'Caja cerrada con diferencia de ${dinero(dif)}';
+                // Al cerrar se comparte la liquidación para imprimir y firmar.
+                final d = await Api.instancia.cajaChica();
+                final cerrada = ((d['historial'] as List?) ?? const []).cast<Map<String, dynamic>>().where((x) => x['codigo'] == a['codigo']).firstOrNull;
+                if (cerrada != null) await _liquidacion(cerrada);
+                return dif == 0 ? 'Caja cerrada sin diferencias: el efectivo pasó a caja grande' : 'Caja cerrada con diferencia de ${dinero(dif)}';
               }) : null,
               child: const Text('Cerrar caja'),
             ),

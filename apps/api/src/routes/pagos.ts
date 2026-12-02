@@ -12,8 +12,8 @@ import { moverCaja, anularMovimientos, cuentaEfectivo } from './cajaGrande.js';
 
 /**
  * Deudas por pagar y cajas (informe de compra de insumos v1.1, secciones 3.2, 5.5 y RN-10 a RN-13).
- * Saldo de una compra = total − pagos vigentes. Caja chica: apertura del vendedor; saldo disponible =
- * monto inicial − pagos vigentes contra esa apertura.
+ * Saldo de una compra = total − pagos vigentes. Caja chica: apertura de quien cobra o paga; saldo disponible =
+ * fondo inicial + cobros en tienda − pagos y gastos vigentes contra esa apertura.
  */
 
 /** Saldo disponible de una apertura de caja chica (pagos a proveedores y pagos de costos: core.saldo_caja). */
@@ -65,17 +65,24 @@ export async function rutasPagos(app: FastifyInstance) {
     const filas = await q<Record<string, string>>(`
       SELECT a.id, a.codigo, a.estado, a.monto_inicial, a.abierta_en::text abierta_en, a.cerrada_en::text cerrada_en, a.monto_contado, a.observacion,
              ua.nombre abierta_por, a.abierta_por abierta_por_id, uc.nombre cerrada_por,
-             a.monto_inicial - core.saldo_caja(a.id) pagado,
+             core.saldo_caja(a.id) saldo,
+             coalesce((SELECT sum(b.monto) FROM core.cobranza b WHERE b.apertura_id = a.id AND b.estado = 'VIGENTE'), 0) cobrado,
              coalesce((SELECT json_agg(x ORDER BY x.fecha DESC) FROM (
-               SELECT p.codigo, k.codigo compra, pr.razon_social proveedor, p.monto, p.fecha_pago fecha, p.estado
+               SELECT 'EGRESO' tipo, p.codigo, k.codigo compra, pr.razon_social proveedor, p.monto, p.fecha_pago fecha, p.estado, p.medio_pago medio
                FROM core.pago_compra p JOIN core.compra k ON k.id = p.compra_id JOIN core.proveedor pr ON pr.id = k.proveedor_id WHERE p.apertura_id = a.id
                UNION ALL
-               SELECT g.codigo, NULL, g.concepto, g.monto, g.creado_en, g.estado FROM core.pago_costo g WHERE g.apertura_id = a.id) x), '[]') pagos
+               SELECT 'EGRESO', g.codigo, NULL, g.concepto, g.monto, g.creado_en, g.estado, g.medio_pago FROM core.pago_costo g WHERE g.apertura_id = a.id
+               UNION ALL
+               -- Ingresos: cobros en tienda (un recibo puede repartirse en varios documentos: se agrupa).
+               SELECT 'INGRESO', coalesce(r.numero, 'Cobro'), NULL, cl.nombre, sum(b.monto), min(b.creado_en), b.estado, b.medio
+               FROM core.cobranza b JOIN core.cuenta_por_cobrar xc ON xc.id = b.cxc_id JOIN core.cliente cl ON cl.id = xc.cliente_id LEFT JOIN core.recibo r ON r.id = b.recibo_id
+               WHERE b.apertura_id = a.id GROUP BY r.numero, cl.nombre, b.estado, b.medio, CASE WHEN r.numero IS NULL THEN b.id END) x), '[]') pagos
       FROM core.caja_apertura a JOIN core.usuario ua ON ua.id = a.abierta_por LEFT JOIN core.usuario uc ON uc.id = a.cerrada_por
       WHERE $1::boolean OR a.abierta_por = $2
       ORDER BY (a.estado = 'ABIERTA') DESC, a.abierta_en DESC LIMIT 60`, [todas, req.usuario!.id]);
     const lista = filas.map((f) => ({
-      id: f.id, codigo: f.codigo, estado: f.estado, propia: f.abierta_por_id === req.usuario!.id, montoInicial: num(f.monto_inicial), pagado: num(f.pagado), saldo: num(f.monto_inicial) - num(f.pagado),
+      id: f.id, codigo: f.codigo, estado: f.estado, propia: f.abierta_por_id === req.usuario!.id, montoInicial: num(f.monto_inicial), cobrado: num(f.cobrado),
+      pagado: Number((num(f.monto_inicial) + num(f.cobrado) - num(f.saldo)).toFixed(2)), saldo: num(f.saldo),
       abiertaEn: f.abierta_en, abiertaPor: f.abierta_por, cerradaEn: f.cerrada_en, cerradaPor: f.cerrada_por,
       montoContado: f.monto_contado === null ? null : num(f.monto_contado), observacion: f.observacion,
       pagos: (f.pagos as unknown as Array<Record<string, string>>).map((p) => ({ ...p, monto: num(p.monto) })),

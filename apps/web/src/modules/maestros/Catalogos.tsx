@@ -76,13 +76,13 @@ const DEF: Record<Ruta, { descripcion: string; nuevo: Reg; columnas: ColRep[]; c
     campos: [{ key: 'nombre', label: 'Nombre', requerido: true, ancho: true, max: 60 }, si('requiereRuc', 'Exige cliente con RUC', 'Factura: sí · boleta y nota de pedido: no'), ...comunes],
   },
   'cuentas-caja': {
-    descripcion: 'Dónde está el dinero de la caja grande: efectivo en caja fuerte, cuentas bancarias y billeteras (Yape, Plin). Cada medio de pago indica a cuál llega lo cobrado.',
+    descripcion: 'Dónde está el dinero de la caja grande: efectivo en caja fuerte, cuentas bancarias (cada una con su banco) y billeteras (Yape, Plin). Cada medio de pago indica a cuál llega lo cobrado, p. ej. Yape → BCP 123589798.',
     nuevo: { codigo: '', nombre: '', tipo: 'BANCO', banco: '', numero: '', orden: 10, activo: true },
-    columnas: [{ key: 'codigo', label: 'Código' }, { key: 'nombre', label: 'Nombre' }, { key: 'tipo', label: 'Tipo' }, { key: 'numero', label: 'N.° de cuenta' }, { key: 'activo', label: 'Activo' }],
+    columnas: [{ key: 'codigo', label: 'Código' }, { key: 'nombre', label: 'Nombre' }, { key: 'tipo', label: 'Tipo' }, { key: 'banco', label: 'Banco' }, { key: 'numero', label: 'N.° de cuenta' }, { key: 'activo', label: 'Activo' }],
     campos: [],
   },
   bancos: {
-    descripcion: 'Bancos para las cuentas de los proveedores.',
+    descripcion: 'Bancos (BCP, BBVA, Interbank…) para las cuentas bancarias de la caja grande y las cuentas de los proveedores.',
     nuevo: { codigo: '', nombre: '', orden: 10, activo: true },
     columnas: [{ key: 'codigo', label: 'Código' }, { key: 'nombre', label: 'Nombre' }, { key: 'activo', label: 'Activo' }],
     campos: [{ key: 'nombre', label: 'Nombre', requerido: true, ancho: true, max: 60 }, ...comunes],

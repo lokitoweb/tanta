@@ -33,7 +33,9 @@ before(async () => {
   [adm, ger, ven] = await Promise.all(['lbermudez', 'osquilcate', 'cmedina'].map(login));
   // Dos cuentas propias de la prueba: los saldos no dependen de lo que hagan otras pruebas.
   for (const [c, n, t] of [[CTA, 'Caja fuerte QA', 'EFECTIVO'], [CTA2, 'Banco QA', 'BANCO']]) {
-    const r = await api(adm, 'POST', '/catalogos/cuentas-caja', { codigo: c, nombre: `${n} ${sufijo}`, tipo: t, orden: 90 });
+    // Una cuenta bancaria necesita su banco (informe del ing, 01/12/2026).
+    const banco = t === 'BANCO' ? sql('SELECT codigo FROM core.banco ORDER BY codigo LIMIT 1') : undefined;
+    const r = await api(adm, 'POST', '/catalogos/cuentas-caja', { codigo: c, nombre: `${n} ${sufijo}`, tipo: t, orden: 90, ...(banco ? { banco } : {}) });
     assert.equal(r.s, 201, JSON.stringify(r.b));
   }
 });

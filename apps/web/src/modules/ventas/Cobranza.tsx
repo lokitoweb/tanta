@@ -10,8 +10,9 @@ import type { Cliente } from '@/core/types';
 import { DialogoEstadoCuenta, type EstadoCuenta } from './EstadoCuenta';
 import { LineasPago, useMediosCobro, type LineaPago } from './LineasPago';
 import { ComprobanteInput } from '@/modules/almacen/Deudas';
+import { DialogoLiquidacion } from '@/ui/Liquidacion';
 
-interface Rendicion { id: string; estado: 'PENDIENTE' | 'RECIBIDA'; total: number; efectivoEsperado: number; efectivoEntregado: number; efectivoRecibido: number | null;
+interface Rendicion { id: string; estado: 'PENDIENTE' | 'RECIBIDA'; fecha: string; porMedio: Record<string, number>; recibidoEn: string | null; total: number; efectivoEsperado: number; efectivoEntregado: number; efectivoRecibido: number | null;
   nota: string | null; notaCaja: string | null; recibidoPor: string | null; diferencia: number; desactualizada: boolean }
 interface CajaVendedor { vendedorId: string; vendedor: string; porMedio: Record<string, number>; pagos: number; total: number; efectivo: number; rendicion: Rendicion | null;
   /** Lo que aún no entró a caja (sin rendir o en la rendición pendiente). */ porRendir: { porMedio: Record<string, number>; total: number; efectivo: number } }
@@ -37,6 +38,8 @@ export function Cobranza() {
   const [rendir, setRendir] = useState<{ efectivo: string; nota: string } | null>(null);
   const [recibir, setRecibir] = useState<{ v: CajaVendedor; efectivo: string; nota: string } | null>(null);
   const [cierre, setCierre] = useState<Cierre | null>(null);
+  // Aval impreso de la liquidación del vendedor (se abre al recibir; también desde su fila).
+  const [aval, setAval] = useState<string | null>(null);
   const [fecha, setFecha] = useState(hoy());
   const [estado, setEstado] = useState<EstadoCuenta | null>(null);
   const [estadoCliente, setEstadoCliente] = useState<string | null>(null);
@@ -76,6 +79,7 @@ export function Cobranza() {
   });
   const confirmarRecepcion = () => accionCaja(async () => {
     const r = await api<{ diferencia: number }>(`/cobranza/rendiciones/${recibir!.v.rendicion!.id}/recibir`, { method: 'POST', body: { efectivoRecibido: Number(recibir!.efectivo), nota: recibir!.nota.trim() } });
+    setAval(recibir!.v.vendedorId);
     return `Rendición de ${recibir!.v.vendedor} recibida${Math.abs(r.diferencia) > 0.009 ? ` · diferencia ${money(r.diferencia)}` : ' · cuadra'}.`;
   });
   const registrar = async () => {
@@ -176,7 +180,7 @@ export function Cobranza() {
       } : undefined} />
 
       <Dialogo abierto={rendir !== null && !!mio} titulo={`Rendir mi día · ${fecha.split('-').reverse().join('/')}`}
-        descripcion="Lo que cobraste y aún no entregaste, según el sistema. Entrega el efectivo a la persona encargada de caja; ella confirma lo que recibe. Lo cobrado no se mezcla con tu caja chica (esa es solo para gastos)."
+        descripcion="Lo que cobraste y aún no entregaste, según el sistema. Entrega el efectivo a la persona encargada de caja; ella confirma lo que recibe. Si tienes tu caja chica abierta, el efectivo que cobras entra a ella y no se rinde aquí."
         onCerrar={() => setRendir(null)}
         acciones={<><Boton onClick={() => setRendir(null)}>Cancelar</Boton><Boton variant="primary" disabled={guardando || !(Number(rendir?.efectivo) >= 0) || rendir?.efectivo === ''} onClick={() => void enviarRendicion()}>{guardando ? 'Enviando…' : 'Enviar rendición'}</Boton></>}>
         {rendir && mio && (
@@ -209,6 +213,16 @@ export function Cobranza() {
           </div>
         )}
       </Dialogo>
+
+      {(() => {
+        const v = cierre?.vendedores.find((x) => x.vendedorId === aval), r = v?.rendicion;
+        return v && r ? <DialogoLiquidacion abierto titulo="Liquidación de vendedor" archivo={`liquidacion-${v.vendedor.toLowerCase().replace(/\s+/g, '-')}-${r.fecha}`} onCerrar={() => setAval(null)}
+          datos={[['Vendedor', v.vendedor], ['Día', r.fecha.split('-').reverse().join('/')], ['Estado', r.estado === 'RECIBIDA' ? `Recibida por ${r.recibidoPor ?? 'caja'}${r.recibidoEn ? ` el ${new Date(r.recibidoEn).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' })}` : ''}` : 'Por recibir en caja']]}
+          secciones={[{ titulo: 'Rendido por forma de pago', filas: Object.entries(r.porMedio).map(([m, x]) => [nombreMedio(m), x]), total: 'Total rendido (pasa a caja grande)' }]}
+          resumen={[['Efectivo cobrado', r.efectivoEsperado], ['Efectivo entregado por el vendedor', r.efectivoEntregado], ...(r.efectivoRecibido === null ? [] : [['Efectivo recibido por caja', r.efectivoRecibido] as [string, number]]), ['Diferencia de efectivo', r.diferencia, true]]}
+          nota={[r.nota && `Vendedor: ${r.nota}`, r.notaCaja && `Caja: ${r.notaCaja}`].filter(Boolean).join(' · ') || null}
+          firmas={[`Vendedor: ${v.vendedor}`, `Recibido por (caja)${r.recibidoPor ? `: ${r.recibidoPor}` : ''}`]} /> : null;
+      })()}
 
       <div className="grid grid--auto">
         <Kpi label="Total por cobrar" valor={money(k.porCobrar)} nota={`${dataset.clientes.filter((c) => c.saldo > 0).length} clientes`} icono="wallet" />
@@ -276,8 +290,9 @@ export function Cobranza() {
                       {r?.desactualizada && <div className="t-warn">cobró después de rendir</div>}
                       {(r?.nota || r?.notaCaja) && <div className="t-muted">{[r?.nota, r?.notaCaja].filter(Boolean).join(' · ')}</div>}
                     </td>
-                    <td className="t-right">{r?.estado === 'PENDIENTE' && puede('caja.rendiciones') &&
-                      <Boton onClick={() => setRecibir({ v, efectivo: r.efectivoEntregado.toFixed(2), nota: '' })}>Recibir</Boton>}</td>
+                    <td className="t-right"><div className="fila-acciones">{r?.estado === 'PENDIENTE' && puede('caja.rendiciones') &&
+                      <Boton onClick={() => setRecibir({ v, efectivo: r.efectivoEntregado.toFixed(2), nota: '' })}>Recibir</Boton>}
+                      {r && <Boton icono="report" onClick={() => setAval(v.vendedorId)}>Liquidación</Boton>}</div></td>
                   </tr>
                 );
               })}</tbody>

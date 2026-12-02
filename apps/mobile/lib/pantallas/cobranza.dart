@@ -569,7 +569,7 @@ class _MiDiaState extends State<MiDia> {
               const Expanded(child: Text('Rendir mi día', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
               IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close), tooltip: 'Cerrar'),
             ]),
-            const Text('Lo que cobraste y aún no entregaste, según el sistema. Entrega el efectivo a la persona encargada de caja. Lo cobrado no va a tu caja chica.',
+            const Text('Lo que cobraste y aún no entregaste, según el sistema. Entrega el efectivo a la persona encargada de caja. Si tienes tu caja chica abierta, el efectivo que cobras entra a ella y no se rinde aquí.',
                 style: TextStyle(fontSize: 12.5, color: TantaColors.textMuted)),
             const SizedBox(height: 12),
             for (final e in porMedio.entries)
@@ -609,10 +609,27 @@ class _MiDiaState extends State<MiDia> {
     }
   }
 
+  /// Liquidación de la rendición (aval) en PDF: por forma de pago, lo entregado y lo que recibió caja, con firmas.
+  Future<void> _liquidacion(Map<String, dynamic> r) async {
+    final porMedio = (r['porMedio'] as Map? ?? const {}).cast<String, dynamic>();
+    final fecha = '${r['fecha'] ?? _dia?['fecha'] ?? ''}';
+    await compartirLiquidacion(
+      titulo: 'Liquidación de vendedor', archivo: 'liquidacion-$fecha',
+      datos: [('Vendedor', Api.instancia.nombre), ('Día', fecha.split('-').reversed.join('/')),
+        ('Estado', r['estado'] == 'RECIBIDA' ? 'Recibida por ${r['recibidoPor'] ?? 'caja'}' : 'Por recibir en caja')],
+      secciones: [('Rendido por forma de pago', [for (final e in porMedio.entries) (_nombre(e.key), _d(e.value))], 'Total rendido (pasa a caja grande)')],
+      resumen: [('Efectivo cobrado', _d(r['efectivoEsperado']), false), ('Efectivo entregado', _d(r['efectivoEntregado']), false),
+        if (r['efectivoRecibido'] != null) ('Efectivo recibido por caja', _d(r['efectivoRecibido']), false), ('Diferencia de efectivo', _d(r['diferencia']), true)],
+      nota: [if ('${r['nota'] ?? ''}'.isNotEmpty) 'Vendedor: ${r['nota']}', if ('${r['notaCaja'] ?? ''}'.isNotEmpty) 'Caja: ${r['notaCaja']}'].join(' · '),
+      firmas: ['Vendedor: ${Api.instancia.nombre}', 'Recibido por (caja)${r['recibidoPor'] == null ? '' : ': ${r['recibidoPor']}'}'],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final d = _dia;
     if (d == null) return const SizedBox.shrink();
+    final enCajaChica = _d(d['enCajaChica']);
     final porMedio = (d['porMedio'] as Map? ?? const {}).cast<String, dynamic>();
     final r = (d['rendicion'] as Map?)?.cast<String, dynamic>();
     final total = _d(d['total']);
@@ -639,6 +656,8 @@ class _MiDiaState extends State<MiDia> {
         if (entregas.isNotEmpty)
           Text('${entregas.length} ${entregas.length == 1 ? 'entrega' : 'entregas'} hoy${quedo > 0.009 ? ' · quedó por cobrar ${dinero(quedo)}' : ''}',
               style: const TextStyle(fontSize: 12, color: TantaColors.textMuted)),
+        if (enCajaChica > 0.009)
+          Text('En tu caja chica: ${dinero(enCajaChica)} en efectivo (se cuenta al cerrarla)', style: const TextStyle(fontSize: 12, color: TantaColors.textMuted)),
         if (r != null && r['desactualizada'] == true)
           Text('Cobraste después de rendir: ${dinero(porRendir)} por entregar.', style: const TextStyle(fontSize: 12, color: TantaColors.stateWarn)),
         if (porRendir > 0.009) ...[
@@ -646,6 +665,8 @@ class _MiDiaState extends State<MiDia> {
           OutlinedButton.icon(onPressed: _rendir, icon: const Icon(Icons.point_of_sale_outlined, size: 18),
               label: Text(r == null ? 'Rendir mi día' : r['estado'] == 'PENDIENTE' ? 'Actualizar rendición' : 'Rendir lo cobrado después')),
         ],
+        if (r != null && r['porMedio'] != null)
+          TextButton.icon(onPressed: () => _liquidacion(r), icon: const Icon(Icons.picture_as_pdf_outlined, size: 18), label: const Text('Liquidación PDF')),
       ]),
     );
   }

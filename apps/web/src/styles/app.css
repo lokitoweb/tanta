@@ -233,6 +233,7 @@ input, select, textarea { font-family: inherit; }
   color: var(--tanta-text-muted); padding: 8px 16px; border-bottom: 1px solid var(--tanta-border-subtle);
   background: color-mix(in srgb, var(--tanta-border-tarjeta) 35%, transparent); white-space: nowrap;
 }
+.table th.t-right { text-align: right; }
 .table td { padding: 10px 16px; border-bottom: 1px solid var(--tanta-border-subtle); vertical-align: middle; }
 .table tbody tr:last-child td { border-bottom: 0; }
 .table tbody tr { transition: background 90ms ease; }
@@ -1787,3 +1788,13 @@ tr.is-clickable:hover td { background: var(--tanta-cream-100, #F6F1EA); }
 /* El buscador del panel vive dentro de un .filtros__campo: sin el borde de los demás campos. */
 .selrep .selrep__buscar input, .selrep .selrep__buscar input:focus { border: 0; box-shadow: none; height: auto; padding: 0; background: transparent; cursor: text; }
 .reportes__barra .filtros__campo:has(.fechas__boton) { flex: 0 0 auto; min-width: 0; }
+
+/* Liquidaciones impresas con firma (aval del vendedor y cierre de caja chica): mismo membrete que el estado de cuenta. */
+.liq__datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 16px; margin: 14px 0; }
+.liq__datos dt { font-size: .6875rem; text-transform: uppercase; letter-spacing: .06em; color: var(--tanta-text-muted); }
+.liq__datos dd { margin: 2px 0 0; font-weight: 600; }
+.liq__tabla, .liq__resumen { margin-top: 12px; }
+.liq__resumen { max-width: 360px; margin-left: auto; }
+.liq__firmas { display: flex; gap: 48px; margin-top: 56px; }
+.liq__firmas > div { flex: 1; text-align: center; font-size: .8125rem; color: var(--tanta-text-secondary); }
+.liq__firmas span { display: block; border-top: 1px solid var(--tanta-text-primary); margin-bottom: 6px; }

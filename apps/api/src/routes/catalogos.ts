@@ -185,6 +185,8 @@ export async function rutasCatalogos(app: FastifyInstance) {
       if (catalogo === 'medios-pago' && d.cuentaCaja && !(await uno('SELECT 1 FROM core.cuenta_caja WHERE codigo = $1 AND activo', [d.cuentaCaja]))) {
         throw fallo(422, 'La cuenta de caja grande no existe o está inactiva.');
       }
+      // Informe del ing (01/12/2026), 2.1: toda cuenta bancaria pertenece a un banco.
+      if (catalogo === 'cuentas-caja' && d.tipo === 'BANCO' && !d.banco) throw fallo(422, 'Una cuenta bancaria necesita su banco: elígelo (Maestros → Catálogos → Bancos).');
       if (catalogo === 'cuentas-caja' && d.banco && !(await uno('SELECT 1 FROM core.banco WHERE codigo = $1', [d.banco]))) throw fallo(422, 'El banco no existe.');
       if (catalogo === 'presentaciones-venta' && d.insumoId && !(await uno('SELECT 1 FROM core.insumo WHERE id = $1 AND activo', [d.insumoId]))) {
         throw fallo(422, 'El insumo a descontar no existe o está inactivo.');

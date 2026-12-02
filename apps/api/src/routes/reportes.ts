@@ -25,6 +25,9 @@ const Filtros = z.object({
   // utilidad/comparar: vista del gráfico de G-16 (no cambia el cálculo).
   medida: z.enum(['soles', 'margen', 'unidades', 'utilidad', 'comparar']).optional(),
   top: z.coerce.number().int().min(1).max(100).optional(),
+  // Flujo por medio de pago (informe del ing, 01/12/2026).
+  caja: z.enum(['CHICA', 'GRANDE']).optional(),
+  usuario: z.string().max(120).optional(),
 });
 type F = z.infer<typeof Filtros> & { desde: string; hasta: string };
 
@@ -441,6 +444,45 @@ const REPORTES: Record<string, Reporte> = {
       } };
     },
   },
+  'V-04': {
+    // Informe del ing (01/12/2026), 2.5: ingresos (cobros) y egresos (pagos a proveedores y gastos) por medio de pago,
+    // filtrable por fechas, caja y usuario. Cobro sin caja chica = va a caja grande por la rendición del día.
+    titulo: 'Flujo por medio de pago', permiso: 'caja.grande.ver',
+    columnas: [{ key: 'fecha', label: 'Fecha' }, { key: 'medio', label: 'Medio de pago' }, { key: 'caja', label: 'Caja' }, { key: 'tipo', label: 'Movimiento' },
+      { key: 'documento', label: 'Documento' }, { key: 'detalle', label: 'Detalle' }, { key: 'usuario', label: 'Usuario' },
+      { key: 'ingreso', label: 'Ingreso', tipo: 'dinero' }, { key: 'egreso', label: 'Egreso', tipo: 'dinero' }],
+    async calcular(f) {
+      const filas = await q<Record<string, string>>(`
+        WITH m AS (
+          SELECT b.creado_en ts, b.medio, CASE WHEN b.apertura_id IS NULL THEN 'GRANDE' ELSE 'CHICA' END caja, 'Ingreso' tipo, coalesce(r.numero, 'Cobro') documento,
+                 'Cobro · ' || cl.nombre detalle, coalesce(u.nombre, '—') usuario, b.monto ingreso, 0 egreso
+          FROM core.cobranza b JOIN core.cuenta_por_cobrar x ON x.id = b.cxc_id JOIN core.cliente cl ON cl.id = x.cliente_id
+            LEFT JOIN core.recibo r ON r.id = b.recibo_id LEFT JOIN core.usuario u ON u.id = b.registrado_por
+          WHERE b.estado = 'VIGENTE'
+          UNION ALL
+          SELECT p.fecha_pago, p.medio_pago, p.caja, 'Egreso', p.codigo, 'Pago a ' || pr.razon_social || ' · ' || k.codigo, coalesce(u.nombre, '—'), 0, p.monto
+          FROM core.pago_compra p JOIN core.compra k ON k.id = p.compra_id JOIN core.proveedor pr ON pr.id = k.proveedor_id LEFT JOIN core.usuario u ON u.id = p.usuario_autoriza
+          WHERE p.estado = 'VIGENTE'
+          UNION ALL
+          SELECT g.creado_en, g.medio_pago, g.caja, 'Egreso', g.codigo, g.concepto, coalesce(u.nombre, '—'), 0, g.monto
+          FROM core.pago_costo g LEFT JOIN core.usuario u ON u.id = g.usuario_id
+          WHERE g.estado = 'VIGENTE')
+        SELECT to_char(m.ts AT TIME ZONE 'America/Lima', 'YYYY-MM-DD HH24:MI') fecha, coalesce(mp.nombre, m.medio) medio, m.caja, m.tipo, m.documento, m.detalle, m.usuario,
+               sum(m.ingreso) ingreso, sum(m.egreso) egreso
+        FROM m LEFT JOIN core.medio_pago mp ON mp.codigo = m.medio
+        WHERE (m.ts AT TIME ZONE 'America/Lima')::date BETWEEN $1::date AND $2::date
+          AND ($3::text IS NULL OR m.caja = $3) AND ($4::text IS NULL OR m.usuario = $4)
+        GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 2, 1 LIMIT 3000`, [f.desde, f.hasta, f.caja ?? null, f.usuario ?? null]);
+      const lista = filas.map((r) => ({ fecha: r.fecha, medio: r.medio, caja: r.caja === 'CHICA' ? 'Caja chica' : 'Caja grande', tipo: r.tipo, documento: r.documento,
+        detalle: r.detalle, usuario: r.usuario, ingreso: num(r.ingreso), egreso: num(r.egreso) }));
+      // Totales por medio de pago: lo que entró, lo que salió y el saldo del periodo.
+      const porMedio = [...lista.reduce((a, x) => { const t = a.get(x.medio) ?? { medio: x.medio, ingresos: 0, egresos: 0, movimientos: 0 };
+        t.ingresos += x.ingreso; t.egresos += x.egreso; t.movimientos++; return a.set(x.medio, t); }, new Map<string, { medio: string; ingresos: number; egresos: number; movimientos: number }>()).values()]
+        .map((t) => ({ ...t, ingresos: Number(t.ingresos.toFixed(2)), egresos: Number(t.egresos.toFixed(2)), saldo: Number((t.ingresos - t.egresos).toFixed(2)) }));
+      const ingresos = lista.reduce((a, x) => a + x.ingreso, 0), egresos = lista.reduce((a, x) => a + x.egreso, 0);
+      return { filas: lista, resumen: { porMedio, ingresos, egresos, saldo: ingresos - egresos } };
+    },
+  },
   'V-02': {
     titulo: 'Pedidos por cliente', permiso: 'pedidos.ver',
     columnas: [{ key: 'cliente', label: 'Cliente' }, { key: 'pedidos', label: 'Pedidos', tipo: 'num' }, { key: 'monto', label: 'Monto', tipo: 'dinero' }, { key: 'pendientes', label: 'Pendientes', tipo: 'num' }, { key: 'entregados', label: 'Entregados', tipo: 'num' }, { key: 'cumplimiento', label: 'Cumplimiento', tipo: 'pct' }, { key: 'proximaEntrega', label: 'Próxima entrega', tipo: 'fecha' }],
@@ -589,13 +631,15 @@ export async function rutasReportes(app: FastifyInstance) {
     // La lista de clientes y vendedores es dato personal (Ley 29733): solo para personal interno, nunca para un cliente.
     const p = req.usuario!.permisos;
     const interno = ['reportes.ver', 'dashboard.ver', 'ventas.registrar', 'pedidos.gestionar', 'clientes.gestionar', 'usuarios.gestionar'].some((x) => p.has(x));
-    const [categorias, productos, clientes, vendedores] = await Promise.all([
+    const [categorias, productos, clientes, vendedores, usuarios] = await Promise.all([
       q('SELECT id, nombre FROM core.categoria ORDER BY orden, nombre'),
       q("SELECT id, nombre FROM core.producto WHERE estado = 'ACTIVO' ORDER BY nombre"),
       interno ? q("SELECT id, nombre FROM core.cliente WHERE estado = 'ACTIVO' ORDER BY nombre") : [],
       interno ? q("SELECT DISTINCT vendedor AS nombre FROM core.venta WHERE vendedor <> '' ORDER BY 1") : [],
+      // Personal (no clientes): para filtrar el flujo de caja por quien cobró o pagó.
+      interno ? q('SELECT nombre FROM core.usuario WHERE cliente_id IS NULL ORDER BY nombre') : [],
     ]);
-    return { categorias, productos, clientes, vendedores: vendedores.map((v) => (v as { nombre: string }).nombre) };
+    return { categorias, productos, clientes, vendedores: vendedores.map((v) => (v as { nombre: string }).nombre), usuarios: usuarios.map((v) => (v as { nombre: string }).nombre) };
   });
 
   /**

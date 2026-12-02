@@ -4,9 +4,10 @@ import { SelectorFechas } from '@/ui/SelectorFechas';
 
 export interface Filtros { desde: string; hasta: string; categoria?: string; producto?: string; cliente?: string; vendedor?: string;
   /** Registro de ventas. */ canal?: string; condicion?: string; estadoPago?: string;
-  /** Reportes anuales: año, S/ · % · unidades y Top N. */ anio?: string; medida?: string; top?: string }
-export type CampoFiltro = 'categoria' | 'producto' | 'cliente' | 'vendedor' | 'anio' | 'canal' | 'condicion' | 'estadoPago' | 'top';
-interface Opciones { categorias: Array<{ id: string; nombre: string }>; productos: Array<{ id: string; nombre: string }>; clientes: Array<{ id: string; nombre: string }>; vendedores: string[] }
+  /** Reportes anuales: año, S/ · % · unidades y Top N. */ anio?: string; medida?: string; top?: string;
+  /** Flujo por medio de pago: caja chica o grande, y quien cobró o pagó. */ caja?: string; usuario?: string }
+export type CampoFiltro = 'categoria' | 'producto' | 'cliente' | 'vendedor' | 'anio' | 'canal' | 'condicion' | 'estadoPago' | 'top' | 'caja' | 'usuario';
+interface Opciones { categorias: Array<{ id: string; nombre: string }>; productos: Array<{ id: string; nombre: string }>; clientes: Array<{ id: string; nombre: string }>; vendedores: string[]; usuarios?: string[] }
 
 // Fecha local (Lima), no UTC: de noche el UTC ya es "mañana".
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -49,6 +50,14 @@ export function BarraFiltros({ valor, onChange, campos = ['categoria', 'producto
       {campos.includes('vendedor') && (
         <label className="filtros__campo"><span>Vendedor</span>
           <select value={valor.vendedor ?? ''} onChange={(e) => set('vendedor', e.target.value)}><option value="">Todos</option>{op?.vendedores.map((v) => <option key={v} value={v}>{v}</option>)}</select>
+        </label>)}
+      {campos.includes('caja') && (
+        <label className="filtros__campo"><span>Caja</span>
+          <select value={valor.caja ?? ''} onChange={(e) => set('caja', e.target.value)}><option value="">Todas</option><option value="CHICA">Caja chica</option><option value="GRANDE">Caja grande</option></select>
+        </label>)}
+      {campos.includes('usuario') && (
+        <label className="filtros__campo"><span>Usuario</span>
+          <select value={valor.usuario ?? ''} onChange={(e) => set('usuario', e.target.value)}><option value="">Todos</option>{op?.usuarios?.map((v) => <option key={v} value={v}>{v}</option>)}</select>
         </label>)}
       {campos.includes('canal') && (
         <label className="filtros__campo"><span>Canal</span>

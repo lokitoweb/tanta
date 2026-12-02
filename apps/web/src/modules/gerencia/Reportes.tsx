@@ -123,12 +123,14 @@ const GRUPOS: Record<string, string> = { G: 'Gerencia', V: 'Ventas y cobranza', 
 const CAMPOS: Record<string, CampoFiltro[]> = {
   'G-06': ['cliente', 'vendedor', 'canal', 'condicion', 'estadoPago'],
   'G-14': ['anio', 'vendedor'], 'G-15': ['anio', 'categoria', 'top', 'vendedor'], 'G-16': ['anio', 'categoria', 'vendedor'],
-  'G-08': [], 'G-09': ['categoria'], 'G-10': [], 'G-11': [], 'G-12': [], 'G-13': [], 'V-01': ['cliente'], 'V-02': ['cliente'], 'A-01': ['producto'], 'A-02': [], 'P-01': [], 'P-02': ['producto'], 'M-01': ['producto'],
+  'G-08': [], 'G-09': ['categoria'], 'G-10': [], 'G-11': [], 'G-12': [], 'G-13': [], 'V-01': ['cliente'], 'V-02': ['cliente'], 'V-04': ['caja', 'usuario'], 'A-01': ['producto'], 'A-02': [], 'P-01': [], 'P-02': ['producto'], 'M-01': ['producto'],
 };
 
 const RESUMEN: Record<string, (r: Record<string, unknown>) => Array<[string, string]>> = {
   'G-06': (r) => [['Documentos', String(r.documentos)], ['Total vendido (con IGV)', money(r.total as number)], ['Utilidad bruta', money(r.utilidad as number)],
     ['Margen', pct(r.margen as number)], ['Por cobrar', String(r.porCobrar)], ['Ventas con margen negativo', String(r.ventasConMargenNegativo)]],
+  // Flujo por medio de pago: totales por cada medio (Efectivo, Yape, Transferencia, Plin…) y el saldo del periodo.
+  'V-04': (r) => [['Total ingresos', money(r.ingresos as number)], ['Total egresos', money(r.egresos as number)], ['Saldo del periodo', money(r.saldo as number)]],
   'G-16': (r) => [['Año', String(r.anio)], ['Ventas netas', money(r.ventas as number)], ['Costos totales', money(r.costo as number)], ['Utilidad bruta', money(r.utilidad as number)], ['Margen', pct(r.margen as number)]],
   'G-09': (r) => [['Margen de contribución', pct(r.margenContribucion as number)], ['Punto de equilibrio', money(r.puntoEquilibrio as number)], ['Estado', r.cubierto ? 'Cubierto' : 'Por debajo']],
   'G-10': (r) => [['Merma valorizada', money(r.mermaValorizada as number)], ['% de la producción', pct(r.pctProduccion as number)]],
@@ -207,6 +209,18 @@ export function Reportes() {
             {resumen && <div className="resumen">{resumen.map(([k, v]) => <div key={k}><span>{k}</span><b>{v}</b></div>)}</div>}
           </Tarjeta>
 
+          {/* Flujo por medio de pago: totales por cada medio (Efectivo, Yape, Transferencia, Plin…) antes del detalle. */}
+          {res && !error && res.codigo === 'V-04' && codigo === 'V-04' && (
+            <Tarjeta padding="none">
+              <div className="card__head card__head--padded"><div><h3 className="card__title">Totales por medio de pago</h3><p className="card__sub">Ingresos (cobros), egresos (pagos y gastos) y saldo del periodo</p></div></div>
+              <div className="table-wrap"><table className="table table--compacta">
+                <thead><tr><th>Medio de pago</th><th className="t-right">Movimientos</th><th className="t-right">Ingresos</th><th className="t-right">Egresos</th><th className="t-right">Saldo</th></tr></thead>
+                <tbody>{(res.resumen?.porMedio as Array<{ medio: string; movimientos: number; ingresos: number; egresos: number; saldo: number }> | undefined ?? []).map((m) => (
+                  <tr key={m.medio}><td><strong>{m.medio}</strong></td><td className="t-right">{m.movimientos}</td><td className="t-right">{money(m.ingresos)}</td><td className="t-right">{money(m.egresos)}</td>
+                    <td className={`t-right ${m.saldo < 0 ? 't-neg' : ''}`}><strong>{money(m.saldo)}</strong></td></tr>))}</tbody>
+              </table></div>
+            </Tarjeta>
+          )}
           {res && !error && res.codigo === codigo && GRAFICOS[codigo] && res.filas.length > 0 && (
             <Tarjeta><GraficoAnual codigo={codigo} res={res} medida={filtros.medida} onMedida={(medida) => setFiltros({ ...filtros, medida })} /></Tarjeta>
           )}

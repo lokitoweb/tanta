@@ -91,8 +91,9 @@ export async function detalleRecibo(numero: string) {
 /* ------------------------------------------------- caja del vendedor (día) */
 // Cada día empieza en cero: lo cobrado se agrupa por fecha (hora de Lima) y por quien lo registró.
 // El vendedor rinde su día y la persona encargada de caja lo recibe (sin abrir ni cerrar caja a mano).
-/** Cobros vigentes que aún no entraron a caja: sin rendición o en una rendición pendiente de recibir. */
-const POR_RENDIR = `b.estado = 'VIGENTE' AND (b.rendicion_id IS NULL OR EXISTS (SELECT 1 FROM core.rendicion_cobranza rr WHERE rr.id = b.rendicion_id AND rr.estado = 'PENDIENTE'))`;
+/** Cobros vigentes que aún no entraron a caja: sin rendición o en una rendición pendiente de recibir.
+ *  El efectivo que entró a una caja chica de tienda (apertura_id) no se rinde: pasa a caja grande al cerrarla. */
+const POR_RENDIR = `b.estado = 'VIGENTE' AND b.apertura_id IS NULL AND (b.rendicion_id IS NULL OR EXISTS (SELECT 1 FROM core.rendicion_cobranza rr WHERE rr.id = b.rendicion_id AND rr.estado = 'PENDIENTE'))`;
 
 const sumarPorMedio = (filas: Array<{ medio: string; monto: string | number }>) => {
   const porMedio: Record<string, number> = {};
@@ -105,9 +106,9 @@ export async function resumenDia(fecha: string, vendedorId?: string) {
     SELECT b.registrado_por vendedor_id, coalesce(u.nombre, '—') vendedor, b.medio, count(*) pagos, sum(b.monto) monto,
            sum(b.monto) FILTER (WHERE ${POR_RENDIR}) por_rendir
     FROM core.cobranza b LEFT JOIN core.usuario u ON u.id = b.registrado_por
-    WHERE b.estado = 'VIGENTE' AND (b.creado_en AT TIME ZONE 'America/Lima')::date = $1::date AND ($2::uuid IS NULL OR b.registrado_por = $2)
+    WHERE b.estado = 'VIGENTE' AND b.apertura_id IS NULL AND (b.creado_en AT TIME ZONE 'America/Lima')::date = $1::date AND ($2::uuid IS NULL OR b.registrado_por = $2)
     GROUP BY b.registrado_por, u.nombre, b.medio ORDER BY u.nombre, b.medio`, [fecha, vendedorId ?? null]);
-  const rend = await q<Record<string, string>>(`SELECT r.id, r.vendedor_id, coalesce(u.nombre, '—') vendedor, r.esperado, r.total, r.efectivo_esperado, r.efectivo_entregado, r.nota, r.estado,
+  const rend = await q<Record<string, string>>(`SELECT r.id, r.vendedor_id, coalesce(u.nombre, '—') vendedor, r.fecha::text fecha, r.esperado, r.total, r.efectivo_esperado, r.efectivo_entregado, r.nota, r.estado,
       r.efectivo_recibido, r.nota_caja, r.recibido_en::text, x.nombre recibido_por, r.actualizado_en::text
     FROM core.rendicion_cobranza r LEFT JOIN core.usuario u ON u.id = r.vendedor_id LEFT JOIN core.usuario x ON x.id = r.recibido_por
     WHERE r.fecha = $1::date AND ($2::uuid IS NULL OR r.vendedor_id = $2)
@@ -122,7 +123,9 @@ export async function resumenDia(fecha: string, vendedorId?: string) {
   }
   for (const r of rend) if (!porVendedor.has(r.vendedor_id)) porVendedor.set(r.vendedor_id, { vendedorId: r.vendedor_id, vendedor: r.vendedor, porMedio: {}, pagos: 0, porRendir: [] });
   const ver = (r: Record<string, string>) => ({
-    id: r.id, estado: r.estado, total: num(r.total), efectivoEsperado: num(r.efectivo_esperado), efectivoEntregado: num(r.efectivo_entregado),
+    id: r.id, estado: r.estado, fecha: r.fecha, total: num(r.total), efectivoEsperado: num(r.efectivo_esperado), efectivoEntregado: num(r.efectivo_entregado),
+    // Lo rendido por forma de pago: el aval impreso de la liquidación lo detalla.
+    porMedio: Object.fromEntries(Object.entries((r.esperado as unknown as Record<string, number | string>) ?? {}).map(([m, x]) => [m, num(String(x))])),
     efectivoRecibido: r.efectivo_recibido === null ? null : num(r.efectivo_recibido), nota: r.nota, notaCaja: r.nota_caja,
     recibidoPor: r.recibido_por, recibidoEn: r.recibido_en, actualizadoEn: r.actualizado_en,
     // Diferencia de caja: lo que entregó (o lo que recibió caja) contra el efectivo cobrado.
@@ -150,9 +153,12 @@ export async function resumenDia(fecha: string, vendedorId?: string) {
  *  - en una rendición recibida: el dinero ya entró a caja grande, así que sale de la misma cuenta (ANULACION_COBRO).
  */
 export async function anularCobros(c: Cliente, ids: string[], usuarioId: string, motivo: string) {
-  const cobros = (await c.query<{ id: string; cxc_id: string; monto: string; medio: string; rendicion_id: string | null; rend_estado: string | null; fecha: string; vendedor: string }>(
-    `SELECT b.id, b.cxc_id, b.monto, b.medio, b.rendicion_id, r.estado rend_estado, r.fecha::text fecha, coalesce(u.nombre, '—') vendedor
+  const cobros = (await c.query<{ id: string; cxc_id: string; monto: string; medio: string; rendicion_id: string | null; rend_estado: string | null; fecha: string; vendedor: string;
+      apertura_id: string | null; ap_estado: string | null; ap_codigo: string | null }>(
+    `SELECT b.id, b.cxc_id, b.monto, b.medio, b.rendicion_id, r.estado rend_estado, coalesce(r.fecha::text, (b.creado_en AT TIME ZONE 'America/Lima')::date::text) fecha, coalesce(u.nombre, '—') vendedor,
+            b.apertura_id, a.estado ap_estado, a.codigo ap_codigo
      FROM core.cobranza b LEFT JOIN core.rendicion_cobranza r ON r.id = b.rendicion_id LEFT JOIN core.usuario u ON u.id = b.registrado_por
+       LEFT JOIN core.caja_apertura a ON a.id = b.apertura_id
      WHERE b.id = ANY($1::uuid[]) AND b.estado = 'VIGENTE' ORDER BY b.id FOR UPDATE OF b`, [ids])).rows;
   if (!cobros.length) throw fallo(409, 'El cobro no existe o ya está anulado.');
   // Documentos en orden de id (mismo orden que el resto del sistema): sin bloqueos cruzados.
@@ -170,8 +176,13 @@ export async function anularCobros(c: Cliente, ids: string[], usuarioId: string,
   await c.query(`UPDATE core.cobranza SET estado = 'ANULADO', anulado_por = $2, anulado_en = now(), motivo_anulacion = $3 WHERE id = ANY($1::uuid[])`,
     [cobros.map((x) => x.id), usuarioId, motivo.slice(0, 300)]);
 
-  // Ya en caja grande: sale de la cuenta del medio (el efectivo, de la cuenta de efectivo).
-  const recibidos = cobros.filter((x) => x.rend_estado === 'RECIBIDA');
+  // Caja chica abierta: el cobro sale de su saldo; si ya se gastó ese efectivo, no se puede anular aquí.
+  for (const ap of [...new Set(cobros.filter((x) => x.ap_estado === 'ABIERTA').map((x) => x.apertura_id!))]) {
+    const s = num((await c.query<{ s: string }>('SELECT core.saldo_caja($1) s', [ap])).rows[0].s);
+    if (s < -0.005) throw fallo(409, `La caja chica ${cobros.find((x) => x.apertura_id === ap)!.ap_codigo} ya no tiene ese efectivo (quedaría en ${s.toFixed(2)}): repón la caja o anula primero el gasto.`);
+  }
+  // Ya en caja grande (rendición recibida o caja chica cerrada): sale de la cuenta del medio (el efectivo, de la cuenta de efectivo).
+  const recibidos = cobros.filter((x) => x.rend_estado === 'RECIBIDA' || x.ap_estado === 'CERRADA');
   if (recibidos.length) {
     const medios = new Map((await c.query<{ codigo: string; caja_chica: boolean; cuenta_caja: string | null; nombre: string }>(
       'SELECT codigo, caja_chica, cuenta_caja, nombre FROM core.medio_pago WHERE codigo = ANY($1)', [[...new Set(recibidos.map((x) => x.medio))]])).rows.map((m) => [m.codigo, m]));
@@ -180,7 +191,7 @@ export async function anularCobros(c: Cliente, ids: string[], usuarioId: string,
       const m = medios.get(x.medio);
       const cuenta = m?.caja_chica ? (m.cuenta_caja ?? await cuentaEfectivo(c)) : m?.cuenta_caja;
       if (!cuenta) throw fallo(422, `El medio ${m?.nombre ?? x.medio} no tiene cuenta de caja grande: asígnala en Maestros → Catálogos → Medios de pago.`);
-      const p = porCuenta.get(cuenta) ?? { monto: 0, detalle: `rendición de ${x.vendedor} del ${x.fecha}` };
+      const p = porCuenta.get(cuenta) ?? { monto: 0, detalle: x.ap_codigo ? `caja chica ${x.ap_codigo} de ${x.vendedor}` : `rendición de ${x.vendedor} del ${x.fecha}` };
       p.monto += num(x.monto);
       porCuenta.set(cuenta, p);
     }
@@ -261,8 +272,11 @@ export async function rutasCobranza(app: FastifyInstance) {
     const entregas = await q<Record<string, string>>(`SELECT p.codigo, p.cliente, p.total, coalesce(x.saldo, 0) saldo
       FROM core.pedido p LEFT JOIN core.venta v ON v.pedido_id = p.id AND v.estado = 'CONFIRMADA' LEFT JOIN core.cuenta_por_cobrar x ON x.venta_id = v.id
       WHERE p.entregado_por = $1 AND (p.entregado_en AT TIME ZONE 'America/Lima')::date = $2::date ORDER BY p.entregado_en DESC`, [yo, fecha]);
+    // Efectivo que entró a su caja chica de tienda ese día: no se rinde, se cuenta al cerrar la caja.
+    const enCaja = await uno<{ monto: string }>(`SELECT coalesce(sum(monto), 0) monto FROM core.cobranza WHERE registrado_por = $1 AND estado = 'VIGENTE' AND apertura_id IS NOT NULL
+      AND (creado_en AT TIME ZONE 'America/Lima')::date = $2::date`, [yo, fecha]);
     return {
-      fecha, ...resumen,
+      fecha, ...resumen, enCajaChica: num(enCaja?.monto ?? '0'),
       cobros: cobros.map((x) => ({ ...x, monto: num(x.monto) })),
       entregas: entregas.map((x) => ({ codigo: x.codigo, cliente: x.cliente, total: num(x.total), quedaPorCobrar: num(x.saldo) })),
     };

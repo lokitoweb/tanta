@@ -2,18 +2,20 @@ import { useEffect, useState } from 'react';
 import { api } from '@/core/api';
 import { money } from '@/core/format';
 import { Boton, Encabezado, Insignia, Kpi, PilaEsqueleto, Tarjeta, TablaEsqueleto, Vacio } from '@/ui/primitives';
+import { DialogoLiquidacion } from '@/ui/Liquidacion';
 
 interface Apertura {
-  codigo: string; estado: 'ABIERTA' | 'CERRADA'; montoInicial: number; pagado: number; saldo: number; abiertaEn: string; abiertaPor: string;
+  codigo: string; estado: 'ABIERTA' | 'CERRADA'; montoInicial: number; cobrado: number; pagado: number; saldo: number; abiertaEn: string; abiertaPor: string;
   cerradaEn: string | null; cerradaPor: string | null; montoContado: number | null; observacion: string | null;
-  pagos: Array<{ codigo: string; compra: string; proveedor: string; monto: number; fecha: string; estado: string }>;
+  /** Movimientos: INGRESO = cobro en tienda (proveedor = cliente); EGRESO = pago a proveedor o gasto. */
+  pagos: Array<{ tipo: 'INGRESO' | 'EGRESO'; codigo: string; compra: string | null; proveedor: string; monto: number; fecha: string; estado: string; medio: string }>;
 }
 const fecha = (x: string) => new Date(x).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' });
 
 /**
- * Caja chica de cada usuario que cobra (audio del cliente, 09/11/2026): la abre con un fondo que sale del efectivo de
- * caja grande (puede ser 0), paga sus gastos desde ella y al cerrarla cuenta el efectivo, que vuelve a caja grande.
- * Lo cobrado se rinde aparte en Cobranza (rendición del día) y también termina en caja grande.
+ * Caja chica de tienda (informe del ing, 01/12/2026): se abre con un fondo de caja grande (puede ser 0), recibe el efectivo
+ * que cobra en tienda quien la abrió, paga los gastos menores y al cerrarla lo contado pasa a caja grande. El cierre se imprime
+ * con firma del responsable. Yape, transferencias y demás no entran aquí: van a su cuenta.
  */
 export function CajaChica() {
   const [datos, setDatos] = useState<{ abierta: Apertura | null; abiertas: Apertura[]; historial: Apertura[] } | null>(null);
@@ -28,21 +30,42 @@ export function CajaChica() {
     try { setAviso({ tono: 'ok', texto: await fn() }); await cargar(); } catch (e) { setAviso({ tono: 'danger', texto: e instanceof Error ? e.message : 'No se pudo completar.' }); }
   };
   const a = datos?.abierta;
+  const [liq, setLiq] = useState<Apertura | null>(null);
+  const vigentes = (x: Apertura, t: 'INGRESO' | 'EGRESO') => x.pagos.filter((p) => p.tipo === t && p.estado === 'VIGENTE');
 
   return (
     <>
-      <Encabezado titulo="Caja chica" descripcion="Fondo para gastos del día: sale del efectivo de caja grande y, al cerrarla, lo contado vuelve. Lo que cobras a clientes no va aquí: se rinde en Cobranza." />
+      <Encabezado titulo="Caja chica" descripcion="Caja de tienda: el efectivo que cobras entra aquí, de aquí salen los gastos menores y, al cerrarla, lo contado pasa a caja grande con su liquidación firmada." />
+      {liq && <DialogoLiquidacion abierto titulo="Liquidación de caja chica" archivo={`liquidacion-${liq.codigo.toLowerCase()}`} onCerrar={() => setLiq(null)}
+        datos={[['Caja', liq.codigo], ['Responsable', liq.abiertaPor], ['Abierta', fecha(liq.abiertaEn)], ['Cerrada', liq.cerradaEn ? `${fecha(liq.cerradaEn)} · ${liq.cerradaPor}` : 'Abierta (vista previa)']]}
+        secciones={[
+          { titulo: 'Ingresos: cobros en tienda', filas: vigentes(liq, 'INGRESO').map((p) => [`${p.codigo} · ${p.proveedor}`, p.monto]), total: 'Total cobrado' },
+          { titulo: 'Egresos: gastos y pagos', filas: vigentes(liq, 'EGRESO').map((p) => [`${p.codigo} · ${p.proveedor}${p.compra ? ` (${p.compra})` : ''}`, p.monto]), total: 'Total egresos' },
+        ]}
+        resumen={[['Fondo inicial', liq.montoInicial], ['(+) Cobros en tienda', liq.cobrado], ['(−) Gastos y pagos', liq.pagado], ['Saldo esperado', liq.saldo, true],
+          ...(liq.montoContado === null ? [] : [['Efectivo contado (pasa a caja grande)', liq.montoContado] as [string, number], ['Diferencia', liq.montoContado - liq.saldo, true] as [string, number, boolean]])]}
+        nota={liq.observacion} firmas={[`Responsable: ${liq.abiertaPor}`, 'Recibido por (caja grande)']} />}
       {aviso && <div className={`aviso aviso--${aviso.tono}`} role="status"><span className="aviso__icono">{aviso.tono === 'ok' ? '✓' : '!'}</span><div><p>{aviso.texto}</p></div></div>}
       {datos === null && !cargaError && <Tarjeta><PilaEsqueleto lineas={3} /></Tarjeta>}
       {a ? (<>
         <div className="grid grid--auto">
           <Kpi label="Disponible" valor={money(a.saldo)} nota={`${a.codigo} · abierta por ${a.abiertaPor}`} icono="wallet" />
           <Kpi label="Fondo inicial" valor={money(a.montoInicial)} nota={fecha(a.abiertaEn)} icono="clock" />
-          <Kpi label="Gastos y pagos" valor={money(a.pagado)} nota={`${a.pagos.filter((p) => p.estado === 'VIGENTE').length} movimiento(s)`} icono="chart" />
+          <Kpi label="Cobrado en tienda" valor={money(a.cobrado)} nota={`${vigentes(a, 'INGRESO').length} cobro(s) en efectivo`} icono="wallet" />
+          <Kpi label="Gastos y pagos" valor={money(a.pagado)} nota={`${vigentes(a, 'EGRESO').length} movimiento(s)`} icono="chart" />
         </div>
+        {a.pagos.length > 0 && <Tarjeta padding="none">
+          <div className="card__head card__head--padded"><div><h3 className="card__title">Movimientos de {a.codigo}</h3><p className="card__sub">Cobros en tienda (entran) y gastos o pagos (salen)</p></div>
+            <Boton icono="report" onClick={() => setLiq(a)}>Liquidación</Boton></div>
+          <div className="table-wrap"><table className="table table--compacta">
+            <thead><tr><th>Fecha</th><th>Documento</th><th>Detalle</th><th className="t-right">Entra</th><th className="t-right">Sale</th></tr></thead>
+            <tbody>{a.pagos.map((p, i) => <tr key={i} className={p.estado !== 'VIGENTE' ? 't-muted' : ''}><td>{fecha(p.fecha)}</td><td>{p.codigo}{p.estado !== 'VIGENTE' && ' (anulado)'}</td><td>{p.proveedor}{p.compra ? ` · ${p.compra}` : ''}</td>
+              <td className="t-right">{p.tipo === 'INGRESO' ? money(p.monto) : ''}</td><td className="t-right">{p.tipo === 'EGRESO' ? money(p.monto) : ''}</td></tr>)}</tbody>
+          </table></div>
+        </Tarjeta>}
         <Tarjeta>
           <h3 className="card__title">Cerrar caja</h3>
-          <p className="t-muted">Cuenta el efectivo que queda: vuelve a la caja grande y la diferencia queda registrada.</p>
+          <p className="t-muted">Cuenta el efectivo que queda: pasa a la caja grande, la diferencia queda registrada y se imprime la liquidación para firmar.</p>
           <div className="form form--2col">
             <label className="field"><span className="field__label">Efectivo contado (S/)</span>
               <input className="field__input" type="number" min="0" step="0.01" value={contado} onChange={(e) => setContado(e.target.value)} /></label>
@@ -53,13 +76,16 @@ export function CajaChica() {
           <div className="form__acciones"><Boton variant="primary" disabled={contado === '' || Number(contado) < 0} onClick={() => void accion(async () => {
             const r = await api<{ diferencia: number }>(`/cajas/chica/${a.codigo}/cerrar`, { method: 'POST', body: { montoContado: Number(contado), observacion: obs } });
             setContado(''); setObs('');
+            // Al cerrar se abre la liquidación para imprimir y firmar.
+            const d = await api<{ historial: Apertura[] }>('/cajas/chica');
+            setLiq(d.historial.find((x) => x.codigo === a.codigo) ?? null);
             return `Caja ${a.codigo} cerrada${r.diferencia ? ` con una diferencia de ${money(r.diferencia)}` : ' sin diferencias'}: ${money(Number(contado))} volvió a la caja grande.`;
           })}>Cerrar caja</Boton></div>
         </Tarjeta>
       </>) : datos && (
         <Tarjeta>
           <h3 className="card__title">Abrir caja chica</h3>
-          <p className="t-muted">No tienes una caja abierta. El fondo sale del efectivo de la caja grande; si solo vas a cobrar, puede ser 0.</p>
+          <p className="t-muted">No tienes una caja abierta. El fondo sale del efectivo de la caja grande; puede ser 0. Mientras esté abierta, el efectivo que cobres entra a ella.</p>
           <div className="form form--2col">
             <label className="field"><span className="field__label">Fondo inicial (S/)</span>
               <input className="field__input" type="number" min="0" step="0.01" value={monto} onChange={(e) => setMonto(e.target.value)} /></label>
@@ -77,15 +103,16 @@ export function CajaChica() {
             <p className="card__sub">{datos.abiertas.filter((x) => x.codigo !== a?.codigo).map((x) => `${x.codigo} · ${x.abiertaPor} · ${money(x.saldo)}`).join('  ·  ')}</p></div></div>
         )}
         {cargaError ? <Vacio titulo="No se pudo cargar" detalle={cargaError} onReintentar={() => { setCargaError(null); setDatos(null); void cargar(); }} />
-          : datos === null ? <TablaEsqueleto columnas={7} />
+          : datos === null ? <TablaEsqueleto columnas={9} />
           : !datos.historial.length ? <Vacio titulo="Sin aperturas de caja" icono="wallet" /> : (
           <div className="table-wrap"><table className="table">
-            <thead><tr><th>Caja</th><th>Abierta</th><th>Cerrada</th><th className="t-right">Inicial</th><th className="t-right">Pagado</th><th className="t-right">Contado</th><th>Estado</th></tr></thead>
+            <thead><tr><th>Caja</th><th>Abierta</th><th>Cerrada</th><th className="t-right">Inicial</th><th className="t-right">Cobrado</th><th className="t-right">Pagado</th><th className="t-right">Contado</th><th>Estado</th><th /></tr></thead>
             <tbody>{datos.historial.map((h) => (
               <tr key={h.codigo}><td><strong>{h.codigo}</strong></td><td>{fecha(h.abiertaEn)} · {h.abiertaPor}</td><td>{h.cerradaEn ? `${fecha(h.cerradaEn)} · ${h.cerradaPor}` : '—'}</td>
-                <td className="t-right">{money(h.montoInicial)}</td><td className="t-right">{money(h.pagado)}</td>
+                <td className="t-right">{money(h.montoInicial)}</td><td className="t-right">{money(h.cobrado)}</td><td className="t-right">{money(h.pagado)}</td>
                 <td className="t-right">{h.montoContado === null ? '—' : <>{money(h.montoContado)}{Math.abs(h.montoContado - h.saldo) > 0.005 && <small className="t-neg"> ({money(h.montoContado - h.saldo)})</small>}</>}</td>
-                <td>{h.estado === 'ABIERTA' ? <Insignia tono="ok" punto>Abierta</Insignia> : <Insignia tono="neutral">Cerrada</Insignia>}</td></tr>
+                <td>{h.estado === 'ABIERTA' ? <Insignia tono="ok" punto>Abierta</Insignia> : <Insignia tono="neutral">Cerrada</Insignia>}</td>
+                <td className="t-right"><Boton icono="report" onClick={() => setLiq(h)}>Liquidación</Boton></td></tr>
             ))}</tbody>
           </table></div>
         )}
