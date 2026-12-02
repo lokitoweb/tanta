@@ -59,7 +59,8 @@ test('medios de pago: el Administrador agrega uno y las ventas lo respetan (n.°
   const prod = sql("SELECT id FROM core.producto WHERE estado = 'ACTIVO' AND core.stock_libre(id) >= 5 ORDER BY nombre LIMIT 1");
   const venta = (extra) => api(vendedor, 'POST', '/ventas', { items: [{ productoId: prod, cantidad: 1 }], formaPago: nuevo.medio, ...extra });
   assert.equal((await venta({})).s, 422, 'exige n.° de operación por su atributo');
-  assert.equal((await venta({ referenciaPago: 'QA-123' })).s, 201);
+  const ok = await venta({ referenciaPago: 'QA-123' });
+  assert.equal(ok.s, 201, JSON.stringify(ok.b));
   assert.equal((await api(admin, 'PATCH', `/catalogos/medios-pago/${nuevo.medio}`, { nombre: `Billetera QA ${sufijo}`, requiereOperacion: true, enVentas: true, enCobranza: true, cuentaCaja: 'BANCO', activo: false })).s, 200);
   assert.equal((await venta({ referenciaPago: 'QA-124' })).s, 422, 'desactivado ya no se usa');
   assert.ok(!(await api(vendedor, 'GET', '/catalogos')).b.mediosPago.some((m) => m.codigo === nuevo.medio), 'ni se ofrece');
