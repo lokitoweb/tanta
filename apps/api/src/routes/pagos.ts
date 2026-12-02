@@ -76,7 +76,15 @@ export async function rutasPagos(app: FastifyInstance) {
                -- Ingresos: cobros en tienda (un recibo puede repartirse en varios documentos: se agrupa).
                SELECT 'INGRESO', coalesce(r.numero, 'Cobro'), NULL, cl.nombre, sum(b.monto), min(b.creado_en), b.estado, b.medio
                FROM core.cobranza b JOIN core.cuenta_por_cobrar xc ON xc.id = b.cxc_id JOIN core.cliente cl ON cl.id = xc.cliente_id LEFT JOIN core.recibo r ON r.id = b.recibo_id
-               WHERE b.apertura_id = a.id GROUP BY r.numero, cl.nombre, b.estado, b.medio, CASE WHEN r.numero IS NULL THEN b.id END) x), '[]') pagos
+               WHERE b.apertura_id = a.id GROUP BY r.numero, cl.nombre, b.estado, b.medio, CASE WHEN r.numero IS NULL THEN b.id END) x), '[]') pagos,
+             -- Otros cobros de la misma persona mientras la caja estuvo abierta (Yape, transferencia…): no entran al cajón,
+             -- van por la rendición a su cuenta; la liquidación los muestra aparte, solo para información.
+             coalesce((SELECT json_agg(o ORDER BY o.fecha) FROM (
+               SELECT coalesce(r.numero, 'Cobro') codigo, cl.nombre cliente, b.medio, sum(b.monto) monto, min(b.creado_en) fecha
+               FROM core.cobranza b JOIN core.cuenta_por_cobrar xc ON xc.id = b.cxc_id JOIN core.cliente cl ON cl.id = xc.cliente_id LEFT JOIN core.recibo r ON r.id = b.recibo_id
+               WHERE b.registrado_por = a.abierta_por AND b.apertura_id IS NULL AND b.estado = 'VIGENTE'
+                 AND b.creado_en >= a.abierta_en AND b.creado_en <= coalesce(a.cerrada_en, now())
+               GROUP BY r.numero, cl.nombre, b.medio, CASE WHEN r.numero IS NULL THEN b.id END) o), '[]') otros
       FROM core.caja_apertura a JOIN core.usuario ua ON ua.id = a.abierta_por LEFT JOIN core.usuario uc ON uc.id = a.cerrada_por
       WHERE $1::boolean OR a.abierta_por = $2
       ORDER BY (a.estado = 'ABIERTA') DESC, a.abierta_en DESC LIMIT 60`, [todas, req.usuario!.id]);
@@ -86,6 +94,7 @@ export async function rutasPagos(app: FastifyInstance) {
       abiertaEn: f.abierta_en, abiertaPor: f.abierta_por, cerradaEn: f.cerrada_en, cerradaPor: f.cerrada_por,
       montoContado: f.monto_contado === null ? null : num(f.monto_contado), observacion: f.observacion,
       pagos: (f.pagos as unknown as Array<Record<string, string>>).map((p) => ({ ...p, monto: num(p.monto) })),
+      otros: (f.otros as unknown as Array<Record<string, string>>).map((o) => ({ ...o, monto: num(o.monto) })),
     }));
     return { abierta: lista.find((a) => a.estado === 'ABIERTA' && a.propia) ?? null, abiertas: lista.filter((a) => a.estado === 'ABIERTA'), historial: lista };
   });

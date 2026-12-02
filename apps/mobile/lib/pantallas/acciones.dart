@@ -739,7 +739,10 @@ class _CajaChicaState extends State<CajaChica> {
       titulo: 'Liquidación de caja chica', archivo: 'liquidacion-${a['codigo']}',
       datos: [('Caja', '${a['codigo']}'), ('Responsable', '${a['abiertaPor']}'), ('Abierta', _f(a['abiertaEn'])),
         ('Cerrada', a['cerradaEn'] == null ? 'Abierta (vista previa)' : '${_f(a['cerradaEn'])} · ${a['cerradaPor']}')],
-      secciones: [('Ingresos: cobros en tienda', de('INGRESO'), 'Total cobrado'), ('Egresos: gastos y pagos', de('EGRESO'), 'Total egresos')],
+      secciones: [('Ingresos: cobros en tienda', de('INGRESO'), 'Total cobrado'), ('Egresos: gastos y pagos', de('EGRESO'), 'Total egresos'),
+        // Yape, transferencias…: no entran al cajón (van por la rendición a su cuenta); solo informativo.
+        if (((a['otros'] as List?) ?? const []).isNotEmpty) ('Otros cobros del día (no entran a la caja: van a su cuenta por la rendición)',
+          [for (final o in ((a['otros'] as List?) ?? const []).cast<Map<String, dynamic>>()) ('${o['codigo']} · ${o['cliente']} · ${medioPago('${o['medio']}')?['nombre'] ?? o['medio']}', _m(o['monto']))], 'Total otros cobros')],
       resumen: [('Fondo inicial', _m(a['montoInicial']), false), ('(+) Cobros en tienda', _m(a['cobrado']), false), ('(−) Gastos y pagos', _m(a['pagado']), false),
         ('Saldo esperado', _m(a['saldo']), true), if (contado != null) ('Efectivo contado (pasa a caja grande)', contado, false), if (contado != null) ('Diferencia', contado - _m(a['saldo']), true)],
       nota: a['observacion'] as String?, firmas: ['Responsable: ${a['abiertaPor']}', 'Recibido por (caja grande)'],

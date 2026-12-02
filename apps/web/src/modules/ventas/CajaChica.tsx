@@ -3,12 +3,15 @@ import { api } from '@/core/api';
 import { money } from '@/core/format';
 import { Boton, Encabezado, Insignia, Kpi, PilaEsqueleto, Tarjeta, TablaEsqueleto, Vacio } from '@/ui/primitives';
 import { DialogoLiquidacion } from '@/ui/Liquidacion';
+import { useMediosCobro } from './LineasPago';
 
 interface Apertura {
   codigo: string; estado: 'ABIERTA' | 'CERRADA'; montoInicial: number; cobrado: number; pagado: number; saldo: number; abiertaEn: string; abiertaPor: string;
   cerradaEn: string | null; cerradaPor: string | null; montoContado: number | null; observacion: string | null;
   /** Movimientos: INGRESO = cobro en tienda (proveedor = cliente); EGRESO = pago a proveedor o gasto. */
   pagos: Array<{ tipo: 'INGRESO' | 'EGRESO'; codigo: string; compra: string | null; proveedor: string; monto: number; fecha: string; estado: string; medio: string }>;
+  /** Yape, transferencias… de la misma persona con la caja abierta: no entran al cajón (van por la rendición). */
+  otros?: Array<{ codigo: string; cliente: string; medio: string; monto: number }>;
 }
 const fecha = (x: string) => new Date(x).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' });
 
@@ -31,6 +34,7 @@ export function CajaChica() {
   };
   const a = datos?.abierta;
   const [liq, setLiq] = useState<Apertura | null>(null);
+  const { nombre: nombreMedio } = useMediosCobro();
   const vigentes = (x: Apertura, t: 'INGRESO' | 'EGRESO') => x.pagos.filter((p) => p.tipo === t && p.estado === 'VIGENTE');
 
   return (
@@ -41,6 +45,7 @@ export function CajaChica() {
         secciones={[
           { titulo: 'Ingresos: cobros en tienda', filas: vigentes(liq, 'INGRESO').map((p) => [`${p.codigo} · ${p.proveedor}`, p.monto]), total: 'Total cobrado' },
           { titulo: 'Egresos: gastos y pagos', filas: vigentes(liq, 'EGRESO').map((p) => [`${p.codigo} · ${p.proveedor}${p.compra ? ` (${p.compra})` : ''}`, p.monto]), total: 'Total egresos' },
+          ...(liq.otros?.length ? [{ titulo: 'Otros cobros del día (no entran a la caja: van a su cuenta por la rendición)', filas: liq.otros.map((o) => [`${o.codigo} · ${o.cliente} · ${nombreMedio(o.medio)}`, o.monto] as [string, number]), total: 'Total otros cobros' }] : []),
         ]}
         resumen={[['Fondo inicial', liq.montoInicial], ['(+) Cobros en tienda', liq.cobrado], ['(−) Gastos y pagos', liq.pagado], ['Saldo esperado', liq.saldo, true],
           ...(liq.montoContado === null ? [] : [['Efectivo contado (pasa a caja grande)', liq.montoContado] as [string, number], ['Diferencia', liq.montoContado - liq.saldo, true] as [string, number, boolean]])]}

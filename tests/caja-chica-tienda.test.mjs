@@ -58,6 +58,7 @@ test('cobro en tienda con caja chica abierta: el efectivo entra a la caja (no a 
   let vista = (await api(ven, 'GET', '/cajas/chica')).b.abierta;
   assert.deepEqual([vista.cobrado, vista.pagado, vista.saldo], [30, 0, 50]);
   assert.ok(vista.pagos.some((p) => p.tipo === 'INGRESO' && p.codigo === r.b.numero && p.monto === 30), 'el cobro aparece como ingreso de la caja');
+  assert.ok(vista.otros.some((o) => o.codigo === r.b.numero && o.medio === 'YAPE' && o.monto === 10), 'el Yape sale aparte, informativo, en la liquidación');
 
   const g = await gasto(15, caja.b.codigo);
   assert.equal(g.s, 201, JSON.stringify(g.b));
