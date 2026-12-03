@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { contraste, textoSobre } from '@/core/tema';
+import { aplicarMarca, contraste, textoSobre, TEMAS } from '@/core/tema';
 import { api, leerConfigPublica, urlApi } from '@/core/api';
 import { imagenABase64 } from '@/core/imagen';
 import { relativa } from '@/core/format';
@@ -68,6 +68,11 @@ export function Configuracion() {
   useEffect(() => { cargaInicial(); cargarDispositivos(); }, []);
 
   const campo = (s: string, k: string, v: unknown) => setCfg((c) => c && { ...c, [s]: { ...c[s], [k]: v } });
+  // Vista previa en vivo de los colores mientras se elige; al salir sin guardar vuelve la marca guardada.
+  const marcaVista = cfg?.marca;
+  useEffect(() => { if (marcaVista) aplicarMarca(marcaVista as Parameters<typeof aplicarMarca>[0]); }, [marcaVista]);
+  useEffect(() => () => { void leerConfigPublica().then((c) => aplicarMarca(c.marca)).catch(() => undefined); }, []);
+  const elegirTema = (id: string) => setCfg((c) => c && { ...c, marca: { ...c.marca, tema: id, colorPrimario: TEMAS[id].primario, colorAcento: TEMAS[id].acento } });
 
   const guardar = async (...secciones: string[]) => {
     setGuardando(true);
@@ -149,6 +154,14 @@ export function Configuracion() {
           <div className="form form--2col">
             <Campo etiqueta="Nombre de la app"><input className="field__input" maxLength={40} value={marca.nombreApp ?? ''} onChange={(e) => campo('marca', 'nombreApp', e.target.value)} /></Campo>
             <span />
+            <div className="field field--ancho"><span className="field__label">Tema de colores de la web (la app móvil no cambia)</span>
+              <div className="temas">{Object.entries(TEMAS).map(([id, t]) => (
+                <button key={id} type="button" className={`tema ${(marca.tema ?? 'terracota') === id ? 'is-active' : ''}`} aria-pressed={(marca.tema ?? 'terracota') === id} onClick={() => elegirTema(id)}>
+                  <span className="tema__muestra"><i style={{ background: t.menu }} /><i style={{ background: t.primario }} /><i style={{ background: t.acento }} /><i style={{ background: t.fondo }} /></span>
+                  <b>{t.nombre}</b>
+                </button>))}</div>
+              <span className="field__ayuda">Toca uno para verlo en toda la web; queda para todos al pulsar «Guardar marca». Luego puedes afinar el principal y el acento abajo.</span>
+            </div>
             <Campo etiqueta="Color principal"><input className="field__input field__color" type="color" value={marca.colorPrimario ?? PALETA.primario} onChange={(e) => campo('marca', 'colorPrimario', e.target.value.toUpperCase())} /></Campo>
             <Campo etiqueta="Color de acento"><input className="field__input field__color" type="color" value={marca.colorAcento ?? PALETA.acento} onChange={(e) => campo('marca', 'colorAcento', e.target.value.toUpperCase())} /></Campo>
             <Campo etiqueta="Color de tarjetas"><input className="field__input field__color" type="color" value={marca.colorTarjeta ?? PALETA.tarjeta} onChange={(e) => campo('marca', 'colorTarjeta', e.target.value.toUpperCase())} /></Campo>
@@ -156,7 +169,7 @@ export function Configuracion() {
             <p className="dialogo__nota" style={{ gridColumn: '1 / -1' }}>
               El color principal pinta botones, el menú activo y las selecciones de toda la web; los tonos suaves salen solos de él.
               Texto sobre el principal: {textoSobre(marca.colorPrimario ?? PALETA.primario) === '#FFFFFF' ? 'blanco' : 'oscuro'} (contraste {contraste(marca.colorPrimario ?? PALETA.primario, textoSobre(marca.colorPrimario ?? PALETA.primario)).toFixed(1)}:1; mínimo legible 4.5).{' '}
-              <button type="button" className="enlace" onClick={() => { campo('marca', 'colorPrimario', PALETA.primario); campo('marca', 'colorAcento', PALETA.acento); campo('marca', 'colorTarjeta', PALETA.tarjeta); }}>Volver a la paleta Tanta</button>
+              <button type="button" className="enlace" onClick={() => { elegirTema('terracota'); campo('marca', 'colorTarjeta', PALETA.tarjeta); }}>Volver a la paleta Tanta</button>
             </p>
             <SubirImagen etiqueta="Logo (PNG transparente, horizontal)" id={marca.logoId} onId={(id) => campo('marca', 'logoId', id)} onError={(t) => setAviso({ tono: 'danger', texto: t })} />
             <SubirImagen etiqueta="Ícono de la app (cuadrado, 1024×1024)" id={marca.iconoId} cuadrado onId={(id) => campo('marca', 'iconoId', id)} onError={(t) => setAviso({ tono: 'danger', texto: t })} />

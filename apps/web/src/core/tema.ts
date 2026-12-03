@@ -22,8 +22,25 @@ export function textoSobre(fondo: string): string {
   return contraste(fondo, '#FFFFFF') >= 4.5 ? '#FFFFFF' : '#2A2320';
 }
 
-export function aplicarMarca(marca: { colorPrimario?: string; colorAcento?: string; colorTarjeta?: string } | undefined): void {
+/**
+ * Temas de la web (Configuración → Marca): color principal, acento, menú lateral y fondo de página.
+ * Solo la web: la app móvil no lee estos colores. El principal y el acento se pueden ajustar después a mano.
+ */
+export interface Tema { nombre: string; primario: string; acento: string; menu: string; menuTexto: string; menuSuave: string; menuIcono: string; fondo: string }
+export const TEMAS: Record<string, Tema> = {
+  terracota: { nombre: 'Terracota y miel (actual)', primario: '#B84A26', acento: '#E9A23B', menu: '#2B211C', menuTexto: '#D9CFC6', menuSuave: '#A8998C', menuIcono: '#BFB1A4', fondo: '#F9FAFB' },
+  petroleo: { nombre: 'Azul petróleo y ámbar', primario: '#0E6A80', acento: '#F2A93B', menu: '#0F2A3A', menuTexto: '#D3E3EC', menuSuave: '#8FB0C2', menuIcono: '#A9C6D6', fondo: '#F5F7F9' },
+  oliva: { nombre: 'Verde oliva y dorado', primario: '#3D6B4F', acento: '#D9A441', menu: '#1E2B22', menuTexto: '#D5E1D8', menuSuave: '#93AB9A', menuIcono: '#A9C2B0', fondo: '#F4F6F3' },
+  marino: { nombre: 'Azul marino corporativo', primario: '#1F4E8C', acento: '#F5B700', menu: '#14213D', menuTexto: '#D5DCEA', menuSuave: '#8E9BB5', menuIcono: '#A7B4CC', fondo: '#F5F6F8' },
+  grafito: { nombre: 'Grafito y naranja', primario: '#C2410C', acento: '#F08C00', menu: '#1F2328', menuTexto: '#D7DADF', menuSuave: '#959BA4', menuIcono: '#B7BCC4', fondo: '#F6F6F7' },
+};
+
+export function aplicarMarca(marca: { colorPrimario?: string; colorAcento?: string; colorTarjeta?: string; tema?: string } | undefined): void {
   const raiz = document.documentElement.style;
+  // Menú lateral y fondo del tema elegido; sin tema, los de la paleta por defecto (tokens).
+  const t0 = marca?.tema ? TEMAS[marca.tema] : undefined;
+  const vars: Array<[string, keyof Tema]> = [['--tanta-surface-menu', 'menu'], ['--tanta-text-menu', 'menuTexto'], ['--tanta-text-menu-muted', 'menuSuave'], ['--tanta-text-menu-icono', 'menuIcono'], ['--tanta-surface-page', 'fondo']];
+  for (const [v, k] of vars) { if (t0) raiz.setProperty(v, t0[k]); else raiz.removeProperty(v); }
   const p = marca?.colorPrimario;
   const a = marca?.colorAcento;
   // Un valor inválido no rompe la pantalla: se queda la paleta por defecto (tokens).

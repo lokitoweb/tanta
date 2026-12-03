@@ -68,6 +68,8 @@ const ESQUEMAS: Record<Seccion, z.ZodTypeAny> = {
   marca: z.object({ nombreApp: z.string().trim().min(2).max(40), colorPrimario: color, colorAcento: color,
     // Relleno de las tarjetas de la web (vacío = el de la paleta).
     colorTarjeta: color.optional(),
+    // Tema de la web (menú lateral y fondo): solo la web lo usa, la app móvil no.
+    tema: z.enum(['terracota', 'petroleo', 'oliva', 'marino', 'grafito']).optional(),
     logoId: z.string().uuid().nullable(), iconoId: z.string().uuid().nullable(),
     // Fondos rotativos del ingreso, en orden. Vacío = los que trae el sistema.
     fondosIngreso: z.array(z.string().uuid()).max(8).default([]), fondoSegundos: z.number().int().min(3).max(30).default(7) }),
