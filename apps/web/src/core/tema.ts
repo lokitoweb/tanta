@@ -38,10 +38,34 @@ export const TEMAS: Record<string, Tema> = {
   noche: { nombre: 'Modo oscuro azul noche', primario: '#1FB6E8', acento: '#FFC53D', menu: '#0A1016', menuTexto: '#E6EEF5', menuSuave: '#8FA6BA', menuIcono: '#B9CCDC', fondo: '#0F161D', modo: 'oscuro' },
   carbon: { nombre: 'Modo oscuro carbón y ámbar', primario: '#FF9F1C', acento: '#FFD166', menu: '#0C0C0E', menuTexto: '#EDEBE7', menuSuave: '#9A968F', menuIcono: '#C2BEB7', fondo: '#131316', modo: 'oscuro', neutro: true },
   dorado: { nombre: 'Modo oscuro negro y dorado', primario: '#E8B923', acento: '#FFD966', menu: '#08080A', menuTexto: '#F2EEE3', menuSuave: '#A39C88', menuIcono: '#D9C98F', fondo: '#0D0D0F', modo: 'oscuro', neutro: true },
+  // Paletas propias de los estilos (también se pueden elegir solas).
+  corporativo: { nombre: 'Corporativo azul y amarillo', primario: '#0B3D91', acento: '#F5B700', menu: '#0B3D91', menuTexto: '#E3ECFB', menuSuave: '#A9C1EC', menuIcono: '#C7D7F4', fondo: '#F1F4F8' },
+  vibrante: { nombre: 'Vibrante naranja y morado', primario: '#E8501A', acento: '#FFD23F', menu: '#3D0A52', menuTexto: '#F6EDFF', menuSuave: '#C9AEDD', menuIcono: '#E4D2F2', fondo: '#FFF8F0' },
+  neobrutal: { nombre: 'Neo brutal pastel', primario: '#FF5C8A', acento: '#FFD23F', menu: '#FFFFFF', menuTexto: '#111111', menuSuave: '#555555', menuIcono: '#222222', fondo: '#FFF4D6' },
+  neon: { nombre: 'Neón nocturno', primario: '#7B2FF7', acento: '#00F0FF', menu: '#120B24', menuTexto: '#EDE9FF', menuSuave: '#8C7FB5', menuIcono: '#B5A9E0', fondo: '#0B0716', modo: 'oscuro' },
+  vino: { nombre: 'Ejecutivo vino y oro', primario: '#5B0E2D', acento: '#C9A227', menu: '#5B0E2D', menuTexto: '#F7E7C1', menuSuave: '#D9B98F', menuIcono: '#E6C7A1', fondo: '#F7F3EE' },
+  tropical: { nombre: 'Tropical esmeralda y coral', primario: '#0F5132', acento: '#FF7A59', menu: '#0F5132', menuTexto: '#E6FFF4', menuSuave: '#9FE2C1', menuIcono: '#C2F0D9', fondo: '#F2FBF7' },
 };
 
-export function aplicarMarca(marca: { colorPrimario?: string; colorAcento?: string; colorTarjeta?: string; tema?: string } | undefined): void {
+/**
+ * Estilos de la web (Configuración → Marca → Estilo): cambian la forma, no solo el color —letra de títulos, esquinas,
+ * tarjetas, botones y menú (html[data-estilo] en app.css)— y traen su paleta, que luego se puede cambiar en «Colores».
+ */
+export const ESTILOS: Record<string, { nombre: string; descripcion: string; tema: string }> = {
+  clasico: { nombre: 'Clásico (actual)', descripcion: 'El diseño de siempre', tema: 'terracota' },
+  corporativo: { nombre: 'Corporativo', descripcion: 'Esquinas rectas, compacto, títulos en mayúscula', tema: 'corporativo' },
+  premium: { nombre: 'Premium', descripcion: 'Negro y dorado, títulos con serifa, botones redondos', tema: 'dorado' },
+  vibrante: { nombre: 'Vibrante', descripcion: 'Bloques de color fuerte, muy redondo, alegre', tema: 'vibrante' },
+  neobrutal: { nombre: 'Neo brutal', descripcion: 'Bordes negros gruesos, sombra sólida, pastel fuerte', tema: 'neobrutal' },
+  neon: { nombre: 'Neón nocturno', descripcion: 'Oscuro morado con bordes y cifras neón', tema: 'neon' },
+  ejecutivo: { nombre: 'Ejecutivo vino y oro', descripcion: 'Sobrio, ordenado, detalles dorados', tema: 'vino' },
+  tropical: { nombre: 'Tropical', descripcion: 'Tarjetas de color llenas, fresco y redondo', tema: 'tropical' },
+};
+
+export function aplicarMarca(marca: { colorPrimario?: string; colorAcento?: string; colorTarjeta?: string; tema?: string; estilo?: string } | undefined): void {
   const raiz = document.documentElement.style;
+  const e = marca?.estilo && marca.estilo !== 'clasico' && ESTILOS[marca.estilo] ? marca.estilo : null;
+  if (e) document.documentElement.dataset.estilo = e; else delete document.documentElement.dataset.estilo;
   // Menú lateral y fondo del tema elegido; sin tema, los de la paleta por defecto (tokens).
   const t0 = marca?.tema ? TEMAS[marca.tema] : undefined;
   const vars: Array<[string, keyof Tema]> = [['--tanta-surface-menu', 'menu'], ['--tanta-text-menu', 'menuTexto'], ['--tanta-text-menu-muted', 'menuSuave'], ['--tanta-text-menu-icono', 'menuIcono'], ['--tanta-surface-page', 'fondo']];

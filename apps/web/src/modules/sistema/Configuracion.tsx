@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { aplicarMarca, contraste, textoSobre, TEMAS } from '@/core/tema';
+import { aplicarMarca, contraste, ESTILOS, textoSobre, TEMAS } from '@/core/tema';
 import { api, leerConfigPublica, urlApi } from '@/core/api';
 import { imagenABase64 } from '@/core/imagen';
 import { relativa } from '@/core/format';
@@ -72,6 +72,7 @@ export function Configuracion() {
   const marcaVista = cfg?.marca;
   useEffect(() => { if (marcaVista) aplicarMarca(marcaVista as Parameters<typeof aplicarMarca>[0]); }, [marcaVista]);
   useEffect(() => () => { void leerConfigPublica().then((c) => aplicarMarca(c.marca)).catch(() => undefined); }, []);
+  const elegirEstilo = (id: string) => { const t = TEMAS[ESTILOS[id].tema]; setCfg((c) => c && { ...c, marca: { ...c.marca, estilo: id, tema: ESTILOS[id].tema, colorPrimario: t.primario, colorAcento: t.acento } }); };
   const elegirTema = (id: string) => setCfg((c) => c && { ...c, marca: { ...c.marca, tema: id, colorPrimario: TEMAS[id].primario, colorAcento: TEMAS[id].acento } });
 
   const guardar = async (...secciones: string[]) => {
@@ -154,7 +155,15 @@ export function Configuracion() {
           <div className="form form--2col">
             <Campo etiqueta="Nombre de la app"><input className="field__input" maxLength={40} value={marca.nombreApp ?? ''} onChange={(e) => campo('marca', 'nombreApp', e.target.value)} /></Campo>
             <span />
-            <div className="field field--ancho"><span className="field__label">Tema de colores de la web (la app móvil no cambia)</span>
+            <div className="field field--ancho"><span className="field__label">Estilo de la web: cambia letra, esquinas, tarjetas y botones (la app móvil no cambia)</span>
+              <div className="temas">{Object.entries(ESTILOS).map(([id, e]) => { const t = TEMAS[e.tema]; return (
+                <button key={id} type="button" className={`tema tema--estilo est-${id} ${(marca.estilo ?? 'clasico') === id ? 'is-active' : ''}`} aria-pressed={(marca.estilo ?? 'clasico') === id} onClick={() => elegirEstilo(id)}>
+                  <span className="tema__muestra"><i style={{ background: t.menu }} /><i style={{ background: t.primario }} /><i style={{ background: t.acento }} /><i style={{ background: t.fondo }} /></span>
+                  <b>{e.nombre}</b><small>{e.descripcion}</small>
+                </button>); })}</div>
+              <span className="field__ayuda">Toca uno para ver toda la web con ese estilo y sus colores; abajo puedes cambiar solo los colores. Queda para todos al pulsar «Guardar marca».</span>
+            </div>
+            <div className="field field--ancho"><span className="field__label">Colores de la web</span>
               <div className="temas">{Object.entries(TEMAS).map(([id, t]) => (
                 <button key={id} type="button" className={`tema ${(marca.tema ?? 'terracota') === id ? 'is-active' : ''}`} aria-pressed={(marca.tema ?? 'terracota') === id} onClick={() => elegirTema(id)}>
                   <span className="tema__muestra"><i style={{ background: t.menu }} /><i style={{ background: t.primario }} /><i style={{ background: t.acento }} /><i style={{ background: t.fondo }} /></span>

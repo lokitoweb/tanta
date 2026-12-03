@@ -1882,3 +1882,91 @@ html[data-modo="oscuro"] :is(h1, h2, .encabezado__titulo, .kpi__valor) { color: 
 }
 html[data-modo="oscuro"] .kpi { border-top-color: var(--kpi); }
 html[data-modo="oscuro"] .kpi__icon { background: color-mix(in srgb, var(--kpi) 20%, transparent); color: color-mix(in srgb, var(--kpi) 80%, #FFFFFF); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kpi) 35%, transparent); }
+
+/* ============================================================
+   Estilos de la web (Configuración → Marca → Estilo). Cambian la forma; los colores los pone el tema.
+   ============================================================ */
+.tema--estilo small { font-size: .6875rem; color: var(--tanta-text-muted); line-height: 1.35; }
+
+/* Corporativo: esquinas rectas, compacto, títulos en mayúscula, franja lateral en las tarjetas de cifras. */
+html[data-estilo="corporativo"] { --tanta-radius-sm: 3px; --tanta-radius-md: 4px; --tanta-radius-lg: 4px; }
+html[data-estilo="corporativo"] :is(.card, .kpi, .btn, .field__input, .dialogo, .chipfilter, .selrep__boton, .selrep__panel) { border-radius: 4px; }
+html[data-estilo="corporativo"] .kpi { border-top-width: 1px; border-left: 4px solid var(--kpi); padding: 14px 16px; }
+html[data-estilo="corporativo"] :is(.page-head__title, .card__title) { text-transform: uppercase; letter-spacing: .04em; font-size: 1.05rem; }
+html[data-estilo="corporativo"] .card__title { font-size: .8125rem; }
+html[data-estilo="corporativo"] .btn { text-transform: uppercase; letter-spacing: .04em; font-size: .75rem; }
+html[data-estilo="corporativo"] .table td { padding-top: 7px; padding-bottom: 7px; }
+html[data-estilo="corporativo"] .navitem { border-radius: 3px; }
+
+/* Premium: títulos con serifa, líneas doradas, botones redondos. */
+html[data-estilo="premium"] :is(.page-head__title, .card__title) { font-family: var(--tanta-font-family-display); letter-spacing: 0; }
+html[data-estilo="premium"] .page-head__title { font-size: 1.6rem; font-weight: 600; }
+html[data-estilo="premium"] :is(.card, .kpi) { border: 1px solid color-mix(in srgb, var(--tanta-acento) 35%, transparent); }
+html[data-estilo="premium"] .kpi { border-top: 2px solid var(--kpi); }
+html[data-estilo="premium"] .btn { border-radius: 999px; }
+html[data-estilo="premium"] .btn--primary { box-shadow: 0 0 0 1px color-mix(in srgb, var(--tanta-acento) 50%, transparent); }
+
+/* Vibrante: muy redondo, tarjetas de cifras llenas de color, títulos gruesos, botones píldora. */
+html[data-estilo="vibrante"] { --tanta-radius-sm: 12px; --tanta-radius-md: 16px; --tanta-radius-lg: 20px; }
+html[data-estilo="vibrante"] :is(.card, .dialogo) { border-radius: 20px; }
+html[data-estilo="vibrante"] .btn { border-radius: 999px; font-weight: 700; }
+html[data-estilo="vibrante"] :is(.page-head__title, .card__title) { font-weight: 800; letter-spacing: -0.02em; }
+html[data-estilo="vibrante"] .kpi { border: 0; border-radius: 20px; background: var(--kpi); }
+html[data-estilo="vibrante"] .kpi:nth-child(4n+1) { --kpi: #FFD23F; }
+html[data-estilo="vibrante"] .kpi:nth-child(4n+2) { --kpi: #3BCEAC; }
+html[data-estilo="vibrante"] .kpi:nth-child(4n+3) { --kpi: #EE4266; }
+html[data-estilo="vibrante"] .kpi:nth-child(4n+4) { --kpi: #7B61FF; }
+html[data-estilo="vibrante"] .kpi :is(.kpi__label, .kpi__value, .kpi__nota) { color: #1A1020; }
+html[data-estilo="vibrante"] .kpi:nth-child(4n+3) :is(.kpi__label, .kpi__value, .kpi__nota), html[data-estilo="vibrante"] .kpi:nth-child(4n+4) :is(.kpi__label, .kpi__value, .kpi__nota) { color: #FFFFFF; }
+html[data-estilo="vibrante"] .kpi__icon { background: rgba(255, 255, 255, .35); color: #1A1020; }
+html[data-estilo="vibrante"] .navitem { border-radius: 14px; }
+
+/* Neo brutal: bordes negros gruesos, sombra sólida desplazada, tarjetas de cifras en pastel. */
+html[data-estilo="neobrutal"] :is(.card, .kpi, .dialogo, .selrep__panel) { border: 2px solid #111 !important; border-radius: 10px; box-shadow: 4px 4px 0 #111; }
+html[data-estilo="neobrutal"] :is(.btn, .field__input, .chipfilter, .selrep__boton) { border: 2px solid #111; border-radius: 8px; }
+html[data-estilo="neobrutal"] .btn { box-shadow: 3px 3px 0 #111; font-weight: 700; }
+html[data-estilo="neobrutal"] .btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #111; }
+html[data-estilo="neobrutal"] .btn--primary { color: #111; }
+html[data-estilo="neobrutal"] :is(.page-head__title, .card__title) { font-weight: 800; color: #111; }
+html[data-estilo="neobrutal"] .kpi:nth-child(4n+1) { background: #7CE0F9; } html[data-estilo="neobrutal"] .kpi:nth-child(4n+2) { background: #B9F57A; }
+html[data-estilo="neobrutal"] .kpi:nth-child(4n+3) { background: #FFD23F; } html[data-estilo="neobrutal"] .kpi:nth-child(4n+4) { background: #FF9BB8; }
+html[data-estilo="neobrutal"] .kpi :is(.kpi__label, .kpi__value, .kpi__nota) { color: #111; }
+html[data-estilo="neobrutal"] .kpi__icon { background: #FFFFFF; color: #111; border: 2px solid #111; }
+html[data-estilo="neobrutal"] .sidebar { border-right: 3px solid #111; }
+html[data-estilo="neobrutal"] .navitem:hover { background: #FFF4D6; color: #111; }
+html[data-estilo="neobrutal"] .navitem.is-active { background: #FF5C8A; color: #111; border: 2px solid #111; box-shadow: 2px 2px 0 #111; }
+html[data-estilo="neobrutal"] .navitem.is-active svg, html[data-estilo="neobrutal"] .navitem:hover svg { color: #111; }
+html[data-estilo="neobrutal"] :is(.perfil__nombre, .perfil__btn:hover) { color: #111; }
+html[data-estilo="neobrutal"] :is(.sidebar__brand, .sidebar__foot) { border-color: #111; }
+html[data-estilo="neobrutal"] .brandmark__word { color: #111; }
+html[data-estilo="neobrutal"] .brandmark__pill { background: #111; color: #FFF4D6; }
+
+/* Neón nocturno: bordes y cifras de color neón sobre oscuro. */
+html[data-estilo="neon"] .kpi { border: 1px solid var(--kpi); }
+html[data-estilo="neon"] .kpi:nth-child(4n+1) { --kpi: #00F0FF; } html[data-estilo="neon"] .kpi:nth-child(4n+2) { --kpi: #FF3CAC; }
+html[data-estilo="neon"] .kpi:nth-child(4n+3) { --kpi: #7CFF6B; } html[data-estilo="neon"] .kpi:nth-child(4n+4) { --kpi: #FFD23F; }
+html[data-estilo="neon"] .kpi__value { color: var(--kpi) !important; }
+html[data-estilo="neon"] .card { border: 1px solid #2B1F4D; }
+html[data-estilo="neon"] .btn--primary { border: 1px solid #B48CFF; }
+html[data-estilo="neon"] .navitem.is-active { box-shadow: inset 3px 0 0 #00F0FF; background: rgba(0, 240, 255, .10); }
+
+/* Ejecutivo vino y oro: esquinas casi rectas, títulos en mayúscula con línea dorada, franja superior en las tarjetas. */
+html[data-estilo="ejecutivo"] { --tanta-radius-sm: 4px; --tanta-radius-md: 5px; --tanta-radius-lg: 6px; }
+html[data-estilo="ejecutivo"] :is(.card, .kpi, .dialogo) { border-radius: 6px; }
+html[data-estilo="ejecutivo"] .page-head__title { text-transform: uppercase; letter-spacing: .08em; font-size: 1.1rem; padding-bottom: 6px; border-bottom: 2px solid var(--tanta-acento); display: inline-block; }
+html[data-estilo="ejecutivo"] .card__title { text-transform: uppercase; letter-spacing: .06em; font-size: .8125rem; color: var(--tanta-primario); }
+html[data-estilo="ejecutivo"] .kpi:nth-child(4n+2) { --kpi: var(--tanta-acento); }
+html[data-estilo="ejecutivo"] .btn { border-radius: 4px; letter-spacing: .03em; }
+
+/* Tropical: muy redondo, tarjetas de cifras llenas en esmeralda, coral, amarillo y turquesa. */
+html[data-estilo="tropical"] { --tanta-radius-sm: 10px; --tanta-radius-md: 14px; --tanta-radius-lg: 18px; }
+html[data-estilo="tropical"] :is(.card, .dialogo) { border-radius: 18px; }
+html[data-estilo="tropical"] .btn { border-radius: 12px; font-weight: 600; }
+html[data-estilo="tropical"] :is(.page-head__title, .card__title) { font-weight: 750; }
+html[data-estilo="tropical"] .kpi { border: 0; border-radius: 18px; background: var(--kpi); }
+html[data-estilo="tropical"] .kpi:nth-child(4n+1) { --kpi: #00B386; } html[data-estilo="tropical"] .kpi:nth-child(4n+2) { --kpi: #FF7A59; }
+html[data-estilo="tropical"] .kpi:nth-child(4n+3) { --kpi: #FFE45C; } html[data-estilo="tropical"] .kpi:nth-child(4n+4) { --kpi: #1FB6C9; }
+html[data-estilo="tropical"] .kpi :is(.kpi__label, .kpi__value, .kpi__nota) { color: #FFFFFF; }
+html[data-estilo="tropical"] .kpi:nth-child(4n+3) :is(.kpi__label, .kpi__value, .kpi__nota) { color: #3D3200; }
+html[data-estilo="tropical"] .kpi__icon { background: rgba(255, 255, 255, .28); color: #FFFFFF; }
+html[data-estilo="tropical"] .kpi:nth-child(4n+3) .kpi__icon { color: #3D3200; }
