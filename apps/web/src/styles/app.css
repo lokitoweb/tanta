@@ -1808,3 +1808,50 @@ tr.is-clickable:hover td { background: var(--tanta-cream-100, #F6F1EA); }
 .tema__muestra i { flex: 1; }
 .tema__muestra i:first-child { flex: 1.4; }
 .tema b { font-size: .8125rem; font-weight: 600; color: var(--tanta-text-primary); }
+
+/* ============================================================
+   Modo oscuro (Configuración → Marca → tema «Modo oscuro …»): solo la web.
+   Cambia superficies, textos, bordes y tonos suaves; el principal, el acento y el menú los pone el tema.
+   ============================================================ */
+html[data-modo="oscuro"] {
+  color-scheme: dark;
+  --tanta-surface-card: #19212A; --tanta-surface-tarjeta: #19212A; --tanta-tarjeta: #19212A; --tanta-surface-raised: #1E2731;
+  --tanta-surface-overlay: rgba(0, 0, 0, 0.62);
+  --tanta-border-subtle: #26313C; --tanta-border-default: #313D49; --tanta-border-strong: #43525F; --tanta-border-tarjeta: #26313C;
+  --tanta-tarjeta-borde: #2A3540;
+  --tanta-text-primary: #E7EBEF; --tanta-text-secondary: #B6C0CA; --tanta-text-muted: #8C98A4;
+  --tanta-cream-50: #1E2731; --tanta-cream-100: #222C37; --tanta-cream-200: #26313C; --tanta-cream-300: #313D49;
+  --tanta-neutral-50: #1E2731; --tanta-neutral-100: #232D38; --tanta-neutral-200: #2B3642; --tanta-neutral-300: #3A4754;
+  --tanta-sand-100: #2A2F33; --tanta-sand-200: #343A3F;
+  --tanta-state-ok: #5BC995; --tanta-state-ok-bg: rgba(91, 201, 149, 0.14);
+  --tanta-state-warn: #F0B54A; --tanta-state-warn-bg: rgba(240, 181, 74, 0.14);
+  --tanta-state-danger: #F2857A; --tanta-state-danger-bg: rgba(242, 133, 122, 0.14);
+  --tanta-state-info: #86B8EC; --tanta-state-info-bg: rgba(134, 184, 236, 0.14);
+  --tanta-primario-suave: color-mix(in srgb, var(--tanta-primario) 22%, var(--tanta-surface-card));
+  --tanta-primario-texto: color-mix(in srgb, var(--tanta-primario) 55%, #FFFFFF);
+  --tanta-primario-claro: color-mix(in srgb, var(--tanta-primario) 75%, #FFFFFF);
+  --tanta-acento-suave: color-mix(in srgb, var(--tanta-acento) 22%, var(--tanta-surface-card));
+  --tanta-miel-700: #F2C46E; --tanta-salvia-100: rgba(91, 201, 149, 0.16); --tanta-salvia-700: #7ED7AC;
+  --tanta-ciruela-100: rgba(214, 120, 172, 0.16); --tanta-ciruela-700: #E3A2C6;
+  --tanta-terracota-100: rgba(232, 130, 95, 0.16); --tanta-miel-100: rgba(242, 196, 110, 0.16);
+  --tanta-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35); --tanta-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --tanta-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45); --tanta-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --tanta-chart-series-1: #8FC1E3; --tanta-chart-series-2: #F2C14E; --tanta-chart-series-3: #7ED7AC; --tanta-chart-series-4: #E3A2C6;
+  --tanta-chart-series-5: #F2857A; --tanta-chart-series-6: #B9A6F2; --tanta-chart-series-7: #C9D2DA; --tanta-chart-series-8: #6C7A88;
+}
+html[data-modo="oscuro"] body { background: var(--tanta-surface-page); }
+html[data-modo="oscuro"] .card, html[data-modo="oscuro"] .kpi { background: var(--tanta-surface-tarjeta); border-color: var(--tanta-border-tarjeta); }
+html[data-modo="oscuro"] .topbar { background: color-mix(in srgb, var(--tanta-surface-page) 88%, transparent); border-color: var(--tanta-border-subtle); }
+html[data-modo="oscuro"] :is(input, select, textarea) { color: var(--tanta-text-primary); }
+html[data-modo="oscuro"] .selrep__item:hover, html[data-modo="oscuro"] .table tbody tr:hover { background: var(--tanta-cream-100); }
+html[data-modo="oscuro"] .brandmark__word { color: #F2F4F6; }
+html[data-modo="oscuro"] .brandmark__pill { background: #F2F4F6; color: #14100D; }
+
+/* Modo oscuro neutro (carbón): mismas reglas con grises sin tinte azul. */
+html[data-modo="oscuro"][data-tono="neutro"] {
+  --tanta-surface-card: #1C1C20; --tanta-surface-tarjeta: #1C1C20; --tanta-tarjeta: #1C1C20; --tanta-surface-raised: #222227;
+  --tanta-border-subtle: #2A2A30; --tanta-border-default: #35353C; --tanta-border-strong: #47474F; --tanta-border-tarjeta: #2A2A30; --tanta-tarjeta-borde: #2E2E35;
+  --tanta-text-primary: #ECEBE8; --tanta-text-secondary: #BDBBB6; --tanta-text-muted: #93918C;
+  --tanta-cream-50: #222227; --tanta-cream-100: #26262C; --tanta-cream-200: #2A2A30; --tanta-cream-300: #35353C;
+  --tanta-neutral-50: #222227; --tanta-neutral-100: #27272D; --tanta-neutral-200: #2F2F36; --tanta-neutral-300: #3D3D45;
+}

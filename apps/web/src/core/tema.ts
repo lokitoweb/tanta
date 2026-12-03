@@ -26,13 +26,17 @@ export function textoSobre(fondo: string): string {
  * Temas de la web (Configuración → Marca): color principal, acento, menú lateral y fondo de página.
  * Solo la web: la app móvil no lee estos colores. El principal y el acento se pueden ajustar después a mano.
  */
-export interface Tema { nombre: string; primario: string; acento: string; menu: string; menuTexto: string; menuSuave: string; menuIcono: string; fondo: string }
+/** modo 'oscuro': transforma toda la web (fondo, tarjetas, textos, tablas, campos); ver html[data-modo="oscuro"] en app.css. */
+export interface Tema { nombre: string; primario: string; acento: string; menu: string; menuTexto: string; menuSuave: string; menuIcono: string; fondo: string; modo?: 'oscuro'; /** Grises neutros (sin tinte azul) en modo oscuro. */ neutro?: boolean }
 export const TEMAS: Record<string, Tema> = {
   terracota: { nombre: 'Terracota y miel (actual)', primario: '#B84A26', acento: '#E9A23B', menu: '#2B211C', menuTexto: '#D9CFC6', menuSuave: '#A8998C', menuIcono: '#BFB1A4', fondo: '#F9FAFB' },
   petroleo: { nombre: 'Azul petróleo y ámbar', primario: '#0E6A80', acento: '#F2A93B', menu: '#0F2A3A', menuTexto: '#D3E3EC', menuSuave: '#8FB0C2', menuIcono: '#A9C6D6', fondo: '#F5F7F9' },
   oliva: { nombre: 'Verde oliva y dorado', primario: '#3D6B4F', acento: '#D9A441', menu: '#1E2B22', menuTexto: '#D5E1D8', menuSuave: '#93AB9A', menuIcono: '#A9C2B0', fondo: '#F4F6F3' },
   marino: { nombre: 'Azul marino corporativo', primario: '#1F4E8C', acento: '#F5B700', menu: '#14213D', menuTexto: '#D5DCEA', menuSuave: '#8E9BB5', menuIcono: '#A7B4CC', fondo: '#F5F6F8' },
   grafito: { nombre: 'Grafito y naranja', primario: '#C2410C', acento: '#F08C00', menu: '#1F2328', menuTexto: '#D7DADF', menuSuave: '#959BA4', menuIcono: '#B7BCC4', fondo: '#F6F6F7' },
+  nube: { nombre: 'Claro azul (fondo nube)', primario: '#2563EB', acento: '#F59E0B', menu: '#1E293B', menuTexto: '#DCE3EC', menuSuave: '#94A3B8', menuIcono: '#B4C0CF', fondo: '#EEF2F7' },
+  noche: { nombre: 'Modo oscuro azul noche', primario: '#2E9CC4', acento: '#F2A93B', menu: '#0A1016', menuTexto: '#C9D6E2', menuSuave: '#7F93A6', menuIcono: '#9FB3C6', fondo: '#0F161D', modo: 'oscuro' },
+  carbon: { nombre: 'Modo oscuro carbón y ámbar', primario: '#E0892F', acento: '#F2C14E', menu: '#0C0C0E', menuTexto: '#D8D6D2', menuSuave: '#8E8B86', menuIcono: '#B0ADA8', fondo: '#131316', modo: 'oscuro', neutro: true },
 };
 
 export function aplicarMarca(marca: { colorPrimario?: string; colorAcento?: string; colorTarjeta?: string; tema?: string } | undefined): void {
@@ -40,7 +44,11 @@ export function aplicarMarca(marca: { colorPrimario?: string; colorAcento?: stri
   // Menú lateral y fondo del tema elegido; sin tema, los de la paleta por defecto (tokens).
   const t0 = marca?.tema ? TEMAS[marca.tema] : undefined;
   const vars: Array<[string, keyof Tema]> = [['--tanta-surface-menu', 'menu'], ['--tanta-text-menu', 'menuTexto'], ['--tanta-text-menu-muted', 'menuSuave'], ['--tanta-text-menu-icono', 'menuIcono'], ['--tanta-surface-page', 'fondo']];
-  for (const [v, k] of vars) { if (t0) raiz.setProperty(v, t0[k]); else raiz.removeProperty(v); }
+  for (const [v, k] of vars) { if (t0) raiz.setProperty(v, t0[k] as string); else raiz.removeProperty(v); }
+  // Modo oscuro: el resto de colores (tarjetas, textos, bordes, campos) los cambia app.css con este atributo.
+  const oscuro = t0?.modo === 'oscuro';
+  if (oscuro) document.documentElement.dataset.modo = 'oscuro'; else delete document.documentElement.dataset.modo;
+  if (oscuro && t0?.neutro) document.documentElement.dataset.tono = 'neutro'; else delete document.documentElement.dataset.tono;
   const p = marca?.colorPrimario;
   const a = marca?.colorAcento;
   // Un valor inválido no rompe la pantalla: se queda la paleta por defecto (tokens).
@@ -54,6 +62,7 @@ export function aplicarMarca(marca: { colorPrimario?: string; colorAcento?: stri
   if (a && HEX.test(a)) raiz.setProperty('--tanta-acento', a);
   else raiz.removeProperty('--tanta-acento');
   const t = marca?.colorTarjeta;
-  if (t && HEX.test(t)) raiz.setProperty('--tanta-tarjeta', t);
+  // En modo oscuro el color de tarjetas lo pone el tema (un blanco guardado taparía el modo oscuro).
+  if (t && HEX.test(t) && !oscuro) raiz.setProperty('--tanta-tarjeta', t);
   else raiz.removeProperty('--tanta-tarjeta');
 }
