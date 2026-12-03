@@ -30,13 +30,14 @@ export function textoSobre(fondo: string): string {
 export interface Tema { nombre: string; primario: string; acento: string; menu: string; menuTexto: string; menuSuave: string; menuIcono: string; fondo: string; modo?: 'oscuro'; /** Grises neutros (sin tinte azul) en modo oscuro. */ neutro?: boolean }
 export const TEMAS: Record<string, Tema> = {
   terracota: { nombre: 'Terracota y miel (actual)', primario: '#B84A26', acento: '#E9A23B', menu: '#2B211C', menuTexto: '#D9CFC6', menuSuave: '#A8998C', menuIcono: '#BFB1A4', fondo: '#F9FAFB' },
-  petroleo: { nombre: 'Azul petróleo y ámbar', primario: '#0E6A80', acento: '#F2A93B', menu: '#0F2A3A', menuTexto: '#D3E3EC', menuSuave: '#8FB0C2', menuIcono: '#A9C6D6', fondo: '#F5F7F9' },
-  oliva: { nombre: 'Verde oliva y dorado', primario: '#3D6B4F', acento: '#D9A441', menu: '#1E2B22', menuTexto: '#D5E1D8', menuSuave: '#93AB9A', menuIcono: '#A9C2B0', fondo: '#F4F6F3' },
-  marino: { nombre: 'Azul marino corporativo', primario: '#1F4E8C', acento: '#F5B700', menu: '#14213D', menuTexto: '#D5DCEA', menuSuave: '#8E9BB5', menuIcono: '#A7B4CC', fondo: '#F5F6F8' },
-  grafito: { nombre: 'Grafito y naranja', primario: '#C2410C', acento: '#F08C00', menu: '#1F2328', menuTexto: '#D7DADF', menuSuave: '#959BA4', menuIcono: '#B7BCC4', fondo: '#F6F6F7' },
-  nube: { nombre: 'Claro azul (fondo nube)', primario: '#2563EB', acento: '#F59E0B', menu: '#1E293B', menuTexto: '#DCE3EC', menuSuave: '#94A3B8', menuIcono: '#B4C0CF', fondo: '#EEF2F7' },
-  noche: { nombre: 'Modo oscuro azul noche', primario: '#2E9CC4', acento: '#F2A93B', menu: '#0A1016', menuTexto: '#C9D6E2', menuSuave: '#7F93A6', menuIcono: '#9FB3C6', fondo: '#0F161D', modo: 'oscuro' },
-  carbon: { nombre: 'Modo oscuro carbón y ámbar', primario: '#E0892F', acento: '#F2C14E', menu: '#0C0C0E', menuTexto: '#D8D6D2', menuSuave: '#8E8B86', menuIcono: '#B0ADA8', fondo: '#131316', modo: 'oscuro', neutro: true },
+  petroleo: { nombre: 'Azul petróleo y ámbar', primario: '#0B7285', acento: '#FFB020', menu: '#0F2A3A', menuTexto: '#D3E3EC', menuSuave: '#8FB0C2', menuIcono: '#A9C6D6', fondo: '#F5F7F9' },
+  oliva: { nombre: 'Verde oliva y dorado', primario: '#2F7D4F', acento: '#F2B705', menu: '#1E2B22', menuTexto: '#D5E1D8', menuSuave: '#93AB9A', menuIcono: '#A9C2B0', fondo: '#F4F6F3' },
+  marino: { nombre: 'Azul marino corporativo', primario: '#1D4ED8', acento: '#FFC300', menu: '#14213D', menuTexto: '#D5DCEA', menuSuave: '#8E9BB5', menuIcono: '#A7B4CC', fondo: '#F5F6F8' },
+  grafito: { nombre: 'Grafito y naranja', primario: '#C2410C', acento: '#FF9F1C', menu: '#1F2328', menuTexto: '#D7DADF', menuSuave: '#959BA4', menuIcono: '#B7BCC4', fondo: '#F6F6F7' },
+  nube: { nombre: 'Claro azul (fondo nube)', primario: '#2563EB', acento: '#FFB300', menu: '#1E293B', menuTexto: '#DCE3EC', menuSuave: '#94A3B8', menuIcono: '#B4C0CF', fondo: '#EEF2F7' },
+  noche: { nombre: 'Modo oscuro azul noche', primario: '#1FB6E8', acento: '#FFC53D', menu: '#0A1016', menuTexto: '#E6EEF5', menuSuave: '#8FA6BA', menuIcono: '#B9CCDC', fondo: '#0F161D', modo: 'oscuro' },
+  carbon: { nombre: 'Modo oscuro carbón y ámbar', primario: '#FF9F1C', acento: '#FFD166', menu: '#0C0C0E', menuTexto: '#EDEBE7', menuSuave: '#9A968F', menuIcono: '#C2BEB7', fondo: '#131316', modo: 'oscuro', neutro: true },
+  dorado: { nombre: 'Modo oscuro negro y dorado', primario: '#E8B923', acento: '#FFD966', menu: '#08080A', menuTexto: '#F2EEE3', menuSuave: '#A39C88', menuIcono: '#D9C98F', fondo: '#0D0D0F', modo: 'oscuro', neutro: true },
 };
 
 export function aplicarMarca(marca: { colorPrimario?: string; colorAcento?: string; colorTarjeta?: string; tema?: string } | undefined): void {

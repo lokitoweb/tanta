@@ -1855,3 +1855,30 @@ html[data-modo="oscuro"][data-tono="neutro"] {
   --tanta-cream-50: #222227; --tanta-cream-100: #26262C; --tanta-cream-200: #2A2A30; --tanta-cream-300: #35353C;
   --tanta-neutral-50: #222227; --tanta-neutral-100: #27272D; --tanta-neutral-200: #2F2F36; --tanta-neutral-300: #3D3D45;
 }
+
+/* Colores vivos en modo oscuro: blanco nítido, estados y series saturados, íconos y tonos suaves con más presencia. */
+html[data-modo="oscuro"] {
+  --tanta-text-primary: #FFFFFF; --tanta-text-secondary: #D3DBE3; --tanta-text-muted: #9DA9B5;
+  --tanta-state-ok: #34D399; --tanta-state-ok-bg: rgba(52, 211, 153, 0.16);
+  --tanta-state-warn: #FBBF24; --tanta-state-warn-bg: rgba(251, 191, 36, 0.16);
+  --tanta-state-danger: #FB7185; --tanta-state-danger-bg: rgba(251, 113, 133, 0.16);
+  --tanta-state-info: #60A5FA; --tanta-state-info-bg: rgba(96, 165, 250, 0.16);
+  --tanta-primario-suave: color-mix(in srgb, var(--tanta-primario) 28%, var(--tanta-surface-card));
+  --tanta-primario-texto: color-mix(in srgb, var(--tanta-primario) 70%, #FFFFFF);
+  --tanta-primario-claro: color-mix(in srgb, var(--tanta-primario) 85%, #FFFFFF);
+  --tanta-acento-suave: color-mix(in srgb, var(--tanta-acento) 26%, var(--tanta-surface-card));
+  --tanta-miel-700: #FFD166; --tanta-salvia-500: #34D399; --tanta-salvia-100: rgba(52, 211, 153, 0.18); --tanta-salvia-700: #6EE7B7;
+  --tanta-ciruela-500: #F472B6; --tanta-ciruela-100: rgba(244, 114, 182, 0.18); --tanta-ciruela-700: #F9A8D4;
+  --tanta-chart-series-1: #38BDF8; --tanta-chart-series-2: #FFC53D; --tanta-chart-series-3: #34D399; --tanta-chart-series-4: #F472B6;
+  --tanta-chart-series-5: #FB7185; --tanta-chart-series-6: #A78BFA; --tanta-chart-series-7: #E2E8F0; --tanta-chart-series-8: #94A3B8;
+}
+html[data-modo="oscuro"][data-tono="neutro"] { --tanta-text-primary: #FFFFFF; --tanta-text-secondary: #DAD7D1; --tanta-text-muted: #A29E97; }
+html[data-modo="oscuro"] .kpi__icon { color: var(--kpi); }
+html[data-modo="oscuro"] :is(h1, h2, .encabezado__titulo, .kpi__valor) { color: #FFFFFF; }
+/* Modo claro con más vida: tonos suaves y acentos un poco más presentes. */
+:root:not([data-modo="oscuro"]) {
+  --tanta-primario-suave: color-mix(in srgb, var(--tanta-primario) 14%, #fff);
+  --tanta-acento-suave: color-mix(in srgb, var(--tanta-acento) 22%, #fff);
+}
+html[data-modo="oscuro"] .kpi { border-top-color: var(--kpi); }
+html[data-modo="oscuro"] .kpi__icon { background: color-mix(in srgb, var(--kpi) 20%, transparent); color: color-mix(in srgb, var(--kpi) 80%, #FFFFFF); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kpi) 35%, transparent); }
