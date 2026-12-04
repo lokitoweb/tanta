@@ -599,37 +599,3 @@ class _Producto extends StatelessWidget {
   }
 }
 
-/// Informe QA/UX: aviso a los clientes para que hagan su pedido (turno noche desde las 20:00, día desde las 07:00, administrable).
-/// Al cerrar Producción el turno, la fecha pasa al día siguiente y el aviso lo dice.
-class AvisoTurnos extends StatefulWidget {
-  const AvisoTurnos({super.key, this.alPedir});
-  final VoidCallback? alPedir;
-  @override
-  State<AvisoTurnos> createState() => _AvisoTurnosState();
-}
-
-class _AvisoTurnosState extends State<AvisoTurnos> {
-  List<Map<String, dynamic>> _turnos = const [];
-
-  @override
-  void initState() {
-    super.initState();
-    Api.instancia.turnosEntrega().then((t) { if (mounted) setState(() => _turnos = t.where((x) => x['aviso'] == true).toList()); }).catchError((_) {});
-  }
-
-  @override
-  Widget build(BuildContext context) => Column(children: [
-        for (final t in _turnos)
-          Card(
-            margin: const EdgeInsets.only(bottom: 10),
-            color: TantaColors.stateWarnBg,
-            child: ListTile(
-              leading: const Icon(Icons.notifications_active_outlined, color: TantaColors.stateWarn),
-              title: Text('Haz tu pedido para la ${'${t['entrega']}'.toLowerCase()} del ${fechaCorta('${t['fecha']}')}'),
-              subtitle: Text('Se recibe hasta que Producción cierre el turno ${'${t['nombre']}'.toLowerCase()}; después pasa al día siguiente.'),
-              trailing: widget.alPedir == null ? null : const Icon(Icons.chevron_right),
-              onTap: widget.alPedir,
-            ),
-          ),
-      ]);
-}

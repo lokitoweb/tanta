@@ -511,11 +511,6 @@ class _PanelInicio extends StatelessWidget {
           ]);
         })),
         // Producción: lotes cuyos pedidos ya se cerraron y falta grabar lo producido para que entren a Almacén.
-        // Informe QA/UX: aviso para pedir según el turno (noche desde las 20:00, día desde las 07:00).
-        if (perfilApp(api, datos) == PerfilApp.cliente) ...[
-          const SizedBox(height: 16),
-          entra(AvisoTurnos(alPedir: () => irA('Pedido'))),
-        ],
         if (perfilApp(api, datos) == PerfilApp.produccion) ...[
           const SizedBox(height: 16),
           entra(const _LotesPorGrabar()),
