@@ -7,7 +7,7 @@ import { invalidar } from '../cache.js';
 import { emitirEvento, guardarImagen } from './sistema.js';
 import { avisar } from './notificaciones.js';
 import { medioPago, exigirOperacion } from './catalogos.js';
-import { LineaPago, emitirRecibo, detalleRecibo } from './cobranza.js';
+import { LineaPago, emitirRecibo, detalleRecibo, tieneAnticipo, MSG_ANTICIPO } from './cobranza.js';
 import { falloImagen, ImagenProducto } from './maestros.js';
 import { preciosCliente, escalar } from '../precios.js';
 import { liberarPromos, reservarListo, usarEntero } from './flujo.js';
@@ -684,12 +684,22 @@ export async function rutasOperaciones(app: FastifyInstance) {
 
             // Vence según sus días de crédito; un cliente al contado debe pagar el mismo día (al recibir).
             const dias = esCredito ? (Number(cliente.rows[0].dias_credito) > 0 ? Number(cliente.rows[0].dias_credito) : 30) : 0;
-            const cx = await c.query<{ id: string }>(
-              `INSERT INTO core.cuenta_por_cobrar (cliente_id,venta_id,monto,saldo,vence_en,estado)
-               VALUES ($1,$2,$3,$3, current_date + $4::int, 'PENDIENTE') RETURNING id`,
-              [clienteId, ventaId, totalConIgv.toFixed(4), dias],
-            );
-            cxcId = cx.rows[0].id;
+            // Pedido pagado por adelantado (REQ-VEN-01): la misma cuenta pasa a la venta y solo queda debiendo lo que falte.
+            const adelanto = pedidoId ? (await c.query<{ id: string; monto: string }>(
+              "SELECT id, monto FROM core.cuenta_por_cobrar WHERE pedido_id = $1 AND venta_id IS NULL AND estado <> 'ANULADA' FOR UPDATE", [pedidoId])).rows[0] : undefined;
+            if (adelanto) {
+              const pagado = Number(adelanto.monto), saldo = Math.max(totalConIgv - pagado, 0);
+              await c.query(`UPDATE core.cuenta_por_cobrar SET venta_id = $2, monto = $3, saldo = $4, estado = $5, vence_en = current_date + $6::int WHERE id = $1`,
+                [adelanto.id, ventaId, Math.max(totalConIgv, pagado).toFixed(4), saldo.toFixed(4), saldo <= 0.001 ? 'PAGADA' : 'PARCIAL', dias]);
+              cxcId = adelanto.id;
+            } else {
+              const cx = await c.query<{ id: string }>(
+                `INSERT INTO core.cuenta_por_cobrar (cliente_id,venta_id,monto,saldo,vence_en,estado)
+                 VALUES ($1,$2,$3,$3, current_date + $4::int, 'PENDIENTE') RETURNING id`,
+                [clienteId, ventaId, totalConIgv.toFixed(4), dias],
+              );
+              cxcId = cx.rows[0].id;
+            }
           }
 
           return { codigo, ventaId, ventasNetas: netas, costoVentas: costoTotal, utilidad, margen, cxcId, alertaCredito, lineas,
@@ -933,6 +943,7 @@ export async function rutasOperaciones(app: FastifyInstance) {
         const ped = (await c.query<{ id: string; estado: string; cliente: string }>('SELECT id, estado, cliente FROM core.pedido WHERE codigo = $1 FOR UPDATE', [codigo])).rows[0];
         if (!ped || !(await enCartera(req.usuario!, 'pedido', codigo))) return { error: 'No existe.' };
         if (!TRANSICIONES[ped.estado]?.includes('CANCELADO')) return { error: `Está ${ped.estado.replace('_', ' ').toLowerCase()}: ya no se cancela.` };
+        if (await tieneAnticipo(ped.id)) return { error: MSG_ANTICIPO };
         await c.query("UPDATE core.pedido SET estado = 'CANCELADO', motivo = $2 WHERE id = $1", [ped.id, p.data.motivo]);
         await liberarAlAnular(c, ped.id, ped.estado);
         return { de: ped.estado, cliente: ped.cliente };
@@ -982,6 +993,7 @@ export async function rutasOperaciones(app: FastifyInstance) {
         `No se puede pasar de ${pedido.estado} a ${destino}.`));
     }
 
+    if (['CANCELADO', 'RECHAZADO'].includes(destino) && await tieneAnticipo(pedido.id)) return reply.code(409).send(error(409, 'PAGO_ADELANTADO', MSG_ANTICIPO));
     // Despachar es vender: se hace con POST /ventas indicando el pedido (descuenta stock y libera la reserva).
     if (destino === 'DESPACHADO') return reply.code(409).send(error(409, 'USA_DESPACHO', 'Despacha el pedido con "Despachar y vender".'));
     let recibo: string | null = null;

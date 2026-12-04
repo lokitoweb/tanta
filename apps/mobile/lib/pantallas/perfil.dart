@@ -7,6 +7,7 @@ import '../core/tema.dart';
 import '../core/tokens.dart';
 import '../ui/comunes.dart';
 import 'legal.dart';
+import 'reclamos.dart';
 
 /// Mi perfil: datos, foto, ficha de cliente y direcciones (solo clientes), contraseña, privacidad y eliminación de cuenta.
 /// Visible para todos los roles (requisito de App Store y Google Play).
@@ -347,6 +348,9 @@ class _PerfilState extends State<Perfil> {
             _item(Icons.badge_outlined, 'Mis datos', '${p['email'] ?? ''}'.isEmpty ? 'Agrega tu correo y teléfono' : '${p['email']}', _editarDatos),
             const Divider(height: 1),
             _item(Icons.lock_outline, 'Cambiar contraseña', 'Cierra tus sesiones en otros equipos', _cambiarClave),
+            // Cliente: sus reclamos (ya no están en el inicio; también desde el seguimiento de cada pedido).
+            if (Api.instancia.puede('reclamos.crear'))
+              _item(Icons.support_agent_outlined, 'Mis reclamos', 'Registra y sigue tus reclamos', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Reclamos()))),
           ]),
         ),
         if (ficha != null) ...[

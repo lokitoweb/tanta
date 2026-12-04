@@ -117,7 +117,7 @@ class _HojaProduccionState extends State<HojaProduccion> {
 
   Future<void> _cargar() async {
     try {
-      final h = await Api.instancia.hojaProduccion(_fecha);
+      final h = await Api.instancia.hojaProduccion(_fecha, turno: _turnoActual(turnosProduccion()));
       final l = await Api.instancia.hojasProduccion();
       if (mounted) setState(() { _hoja = h; _hojas = l.cast<Map<String, dynamic>>(); _error = null; });
     } on ApiException catch (e) {
@@ -169,7 +169,8 @@ class _HojaProduccionState extends State<HojaProduccion> {
   @override
   Widget build(BuildContext context) {
     final h = _hoja;
-    final turnos = Api.instancia.puede('produccion.planificar') ? turnosProduccion() : const <Map<String, dynamic>>[];
+    // Informe QA/UX: el turno filtra la hoja (cada turno produce sus pedidos: noche → entrega en la mañana, día → en la tarde).
+    final turnos = turnosProduccion();
     final turno = _turnoActual(turnos);
     final turnoNombre = turno == null ? null : '${turnos.firstWhere((t) => t['codigo'] == turno)['nombre']}'.toLowerCase();
     final archivo = 'hoja-produccion-${h?['fecha'] ?? ''}${turno == null ? '' : '-turno-${turno.toLowerCase()}'}';
@@ -210,7 +211,8 @@ class _HojaProduccionState extends State<HojaProduccion> {
                       if (turnos.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Wrap(spacing: 6, children: [
-                          for (final t in turnos) ChoiceChip(label: Text('Turno ${'${t['nombre']}'.toLowerCase()}'), selected: turno == t['codigo'], onSelected: (_) => setState(() => _turno = '${t['codigo']}')),
+                          for (final t in turnos) ChoiceChip(label: Text('Turno ${'${t['nombre']}'.toLowerCase()}${t['entrega'] == null ? '' : ' · entrega ${'${t['entrega']}'.toLowerCase()}'}'), selected: turno == t['codigo'],
+                              onSelected: (_) { setState(() { _turno = '${t['codigo']}'; _fecha = null; }); _cargar(); }),
                         ]),
                       ],
                       if (fechas.length > 1) ...[
@@ -409,6 +411,128 @@ class _DetalleHojaState extends State<DetalleHoja> {
                     ],
                   ])),
                 ]),
+    );
+  }
+}
+
+/// Historial de producción (pestaña del perfil Producción): todos los lotes, en producción y cerrados, con su turno.
+class HistorialProduccion extends StatefulWidget {
+  const HistorialProduccion({super.key});
+  @override
+  State<HistorialProduccion> createState() => _HistorialProduccionState();
+}
+
+class _HistorialProduccionState extends State<HistorialProduccion> {
+  List<Map<String, dynamic>>? _hojas;
+  String? _error;
+  Future<void> _cargar() async {
+    try {
+      final l = (await Api.instancia.hojasProduccion()).cast<Map<String, dynamic>>();
+      if (mounted) setState(() { _hojas = l; _error = null; });
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.mensaje);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Sin conexión: intenta de nuevo');
+    }
+  }
+
+  @override
+  void initState() { super.initState(); _cargar(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = _hojas;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Historial de producción')),
+      body: _error != null
+          ? ErrorReintentar(mensaje: _error!, onReintentar: _cargar)
+          : l == null
+              ? const Esqueleto()
+              : RefreshIndicator(
+                  onRefresh: _cargar,
+                  child: l.isEmpty
+                      ? ListView(children: const [VacioMensaje('Aún no hay producciones', icono: Icons.history)])
+                      : ListView.separated(
+                          padding: EdgeInsets.only(bottom: 24 + MediaQuery.of(context).viewPadding.bottom),
+                          itemCount: l.length,
+                          separatorBuilder: (_, __) => const Divider(height: 1),
+                          itemBuilder: (_, i) {
+                            final x = l[i];
+                            final abierta = x['estado'] == 'EN_PRODUCCION';
+                            return ListTile(
+                              title: Text('${x['codigo']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                              subtitle: Text('${_dma('${x['fecha']}')}${x['turnoNombre'] == null ? '' : ' · turno ${'${x['turnoNombre']}'.toLowerCase()}'} · ${_c((x['unidades'] as num?) ?? 0)} unidades'),
+                              trailing: Insignia(abierta ? 'En producción' : 'Cerrada', tono: abierta ? Tono.warn : Tono.ok, punto: true),
+                              onTap: () async {
+                                await Navigator.push(context, MaterialPageRoute(builder: (_) => DetalleHoja(codigo: '${x['codigo']}')));
+                                _cargar();
+                              },
+                            );
+                          },
+                        ),
+                ),
+    );
+  }
+}
+
+/// Informe QA/UX (pestaña del perfil Producción): pedidos confirmados que aún no entran a la hoja de hoy por su turno
+/// (p. ej. «mañana en la tarde» lo produce el turno día de mañana). Se ven agrupados por el día en que se producen.
+class PedidosPendientesProduccion extends StatefulWidget {
+  const PedidosPendientesProduccion({super.key});
+  @override
+  State<PedidosPendientesProduccion> createState() => _PedidosPendientesProduccionState();
+}
+
+class _PedidosPendientesProduccionState extends State<PedidosPendientesProduccion> {
+  List<Map<String, dynamic>>? _lista;
+  String? _error;
+
+  Future<void> _cargar() async {
+    try {
+      final l = (await Api.instancia.pedidosPendientesProduccion()).cast<Map<String, dynamic>>();
+      if (mounted) setState(() { _lista = l; _error = null; });
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.mensaje);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Sin conexión: intenta de nuevo');
+    }
+  }
+
+  @override
+  void initState() { super.initState(); _cargar(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = _lista ?? const <Map<String, dynamic>>[];
+    final grupos = <String, List<Map<String, dynamic>>>{};
+    for (final p in l) {
+      grupos.putIfAbsent('Se produce el ${_dma('${p['produce']}')}${p['turnoNombre'] == null ? '' : ' · turno ${'${p['turnoNombre']}'.toLowerCase()}'}', () => []).add(p);
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('Pedidos pendientes')),
+      body: _error != null
+          ? ErrorReintentar(mensaje: _error!, onReintentar: _cargar)
+          : _lista == null
+              ? const Esqueleto()
+              : RefreshIndicator(
+                  onRefresh: _cargar,
+                  child: l.isEmpty
+                      ? ListView(children: const [VacioMensaje('No hay pedidos para otros turnos', icono: Icons.event_available_outlined)])
+                      : ListView(padding: const EdgeInsets.all(16), children: [
+                          const Text('Pedidos confirmados que no entran a la hoja de hoy por su turno de entrega.', style: TextStyle(fontSize: 12.5, color: TantaColors.textMuted)),
+                          for (final g in grupos.entries) ...[
+                            const SizedBox(height: 14),
+                            Text(g.key, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                            for (final p in g.value)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero, dense: true,
+                                title: Text('${p['codigo']}${p['cliente'] == null ? '' : ' · ${p['cliente']}'}'),
+                                subtitle: Text('Entrega ${_dma('${p['fecha']}')}${p['entrega'] == null ? '' : ' en la ${'${p['entrega']}'.toLowerCase()}'} · '
+                                    '${((p['items'] as List?) ?? const []).cast<Map>().map((i) => '${_c((i['cantidad'] as num?) ?? 0)} ${i['producto']}').join(', ')}'),
+                              ),
+                          ],
+                        ]),
+                ),
     );
   }
 }

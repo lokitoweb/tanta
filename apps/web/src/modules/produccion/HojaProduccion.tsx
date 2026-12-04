@@ -45,7 +45,9 @@ const aExcel = (nombre: string, clientes: Cliente[], filas: Fila[]) => exportarE
 /** Hoja de producción: pedidos confirmados por cliente, kárdex de insumos, cierre de pedidos y de producción, e historial con rentabilidad. */
 export function HojaProduccion() {
   const { puede, refrescarDatos } = useApp();
-  const [vista, setVista] = useState<'hoja' | 'historial'>('hoja');
+  const [vista, setVista] = useState<'hoja' | 'pendientes' | 'historial'>('hoja');
+  // Informe QA/UX: pedidos confirmados que no entran a la hoja de hoy por su turno de entrega.
+  const [pendientes, setPendientes] = useState<Array<{ codigo: string; cliente?: string; fecha: string; turnoNombre: string | null; entrega: string | null; produce: string; items: Array<{ producto: string; cantidad: number }> }>>([]);
   const [fecha, setFecha] = useState<string | undefined>();
   const [hoja, setHoja] = useState<Abierta | null>(null);
   const [hojas, setHojas] = useState<Hoja[]>([]);
@@ -62,15 +64,17 @@ export function HojaProduccion() {
   const [filtroTurno, setFiltroTurno] = useState('');
   useEffect(() => { if (!turno && turnosProduccion[0]) setTurno(turnosProduccion[0].codigo); }, [turnosProduccion, turno]);
   // El turno elegido va en el título de la hoja impresa y en el nombre del archivo (quien cierra pedidos es quien lo elige).
-  const turnoNombre = puede('produccion.planificar') ? turnosProduccion.find((t) => t.codigo === turno)?.nombre.toLowerCase() : undefined;
+  // Informe QA/UX: el turno filtra la hoja (noche → entrega en la mañana, día → en la tarde).
+  const turnoNombre = turnosProduccion.find((t) => t.codigo === turno)?.nombre.toLowerCase();
   const archivoHoja = (f: string) => `hoja-produccion-${f}${turnoNombre ? `-turno-${turno.toLowerCase()}` : ''}`;
 
   const cargar = () => Promise.all([
-    api<Abierta>(`/produccion/hoja${fecha ? `?fecha=${fecha}` : ''}`).then(setHoja),
+    api<Abierta>(`/produccion/hoja?${[fecha && `fecha=${fecha}`, turno && `turno=${turno}`].filter(Boolean).join('&')}`).then(setHoja),
+    api<typeof pendientes>('/produccion/pendientes').then(setPendientes),
     api<Hoja[]>(`/produccion/hojas${filtroTurno ? `?turno=${filtroTurno}` : ''}`).then(setHojas),
   ]).then(() => setCargaError(null)).catch((e) => setCargaError(e.message));
   // Los pedidos entran mientras el maestro mira la hoja.
-  useEffect(() => { void cargar(); const t = setInterval(() => void cargar(), 20_000); return () => clearInterval(t); }, [fecha, filtroTurno]);
+  useEffect(() => { void cargar(); const t = setInterval(() => void cargar(), 20_000); return () => clearInterval(t); }, [fecha, filtroTurno, turno]);
 
   const abrir = async (codigo: string) => {
     const d = await api<Detalle>(`/produccion/hojas/${encodeURIComponent(codigo)}`);
@@ -105,7 +109,7 @@ export function HojaProduccion() {
   return (
     <>
       <Encabezado titulo="Hoja de producción" descripcion="Los pedidos confirmados llenan la hoja · al cerrar la producción, los panes entran al almacén y se descargan los insumos"
-        acciones={<Segmentado valor={vista} onChange={setVista} opciones={[{ id: 'hoja', etiqueta: 'Hoja' }, { id: 'historial', etiqueta: 'Producciones' }]} />} />
+        acciones={<Segmentado valor={vista} onChange={setVista} opciones={[{ id: 'hoja', etiqueta: 'Hoja' }, { id: 'pendientes', etiqueta: `Pedidos pendientes${pendientes.length ? ` (${pendientes.length})` : ''}` }, { id: 'historial', etiqueta: 'Producciones' }]} />} />
       {aviso && <div className={`aviso aviso--${aviso.tono}`} role="status"><span className="aviso__icono">{aviso.tono === 'ok' ? '✓' : '!'}</span><div><p>{aviso.texto}</p></div></div>}
       {cargaError && <Tarjeta><Vacio titulo="No se pudo cargar" detalle={cargaError} onReintentar={() => void cargar()} /></Tarjeta>}
 
@@ -123,8 +127,8 @@ export function HojaProduccion() {
               <input className="field__input" type="date" aria-label="Fecha de entrega" value={hoja.fecha} onChange={(e) => setFecha(e.target.value)} />
               <Boton icono="download" disabled={!hoja.filas.length} onClick={() => aExcel(archivoHoja(hoja.fecha), hoja.clientes, hoja.filas)}>Excel</Boton>
               <Boton icono="report" disabled={!hoja.filas.length} onClick={() => imprimirSolo('hoja-abierta', archivoHoja(hoja.fecha))}>PDF</Boton>
-              {puede('produccion.planificar') && turnosProduccion.length > 0 && <select className="field__input" aria-label="Turno" value={turno} onChange={(e) => setTurno(e.target.value)}>
-                {turnosProduccion.map((t) => <option key={t.codigo} value={t.codigo}>Turno {t.nombre.toLowerCase()}</option>)}</select>}
+              {turnosProduccion.length > 0 && <select className="field__input" aria-label="Turno" value={turno} onChange={(e) => { setTurno(e.target.value); setFecha(''); }}>
+                {turnosProduccion.map((t) => <option key={t.codigo} value={t.codigo}>Turno {t.nombre.toLowerCase()}{t.entrega ? ` · entrega ${t.entrega.toLowerCase()}` : ''}</option>)}</select>}
               {puede('produccion.planificar') && <Boton variant="primary" disabled={ocupado || !hoja.filas.length || hoja.sinReceta.length > 0} onClick={() => void cerrarPedidos()}>Cerrar pedidos</Boton>}
             </div>
           </div>
@@ -145,6 +149,19 @@ export function HojaProduccion() {
           </Tarjeta>
         )}
       </>)}
+
+      {vista === 'pendientes' && !cargaError && (
+        <Tarjeta padding="none">
+          <div className="card__head card__head--padded"><TarjetaTitulo titulo="Pedidos pendientes" subtitulo="Confirmados que no entran a la hoja de hoy por su turno de entrega; se producen el día indicado" /></div>
+          {pendientes.length === 0 ? <Vacio titulo="No hay pedidos para otros turnos" icono="clipboard" /> : (
+            <div className="table-wrap"><table className="table">
+              <thead><tr><th>Se produce</th><th>Turno</th><th>Pedido</th>{pendientes.some((p) => p.cliente) && <th>Cliente</th>}<th>Entrega</th><th>Productos</th></tr></thead>
+              <tbody>{pendientes.map((p) => <tr key={p.codigo}><td>{dma(p.produce)}</td><td>{p.turnoNombre ?? '—'}</td><td><strong>{p.codigo}</strong></td>{pendientes.some((x) => x.cliente) && <td>{p.cliente}</td>}
+                <td>{dma(p.fecha)}{p.entrega ? ` · ${p.entrega.toLowerCase()}` : ''}</td><td className="t-muted">{p.items.map((i) => `${num(i.cantidad)} ${i.producto}`).join(', ')}</td></tr>)}</tbody>
+            </table></div>
+          )}
+        </Tarjeta>
+      )}
 
       {vista === 'historial' && !cargaError && (
         <Tarjeta padding="none">

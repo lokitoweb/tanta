@@ -380,11 +380,16 @@ class _ConfirmarPedidoState extends State<ConfirmarPedido> {
   // Boleta, factura o nota de pedido (catálogo administrable; la factura exige RUC y lo valida el servidor).
   String? _comp = comprobantesVenta().firstOrNull?['codigo'] as String?;
   bool _enviando = false;
+  // Informe QA/UX: el cliente elige entrega en la mañana o en la tarde (turnos del catálogo); define el turno que lo produce.
+  List<Map<String, dynamic>> _turnos = const [];
+  String? _turno;
+  Map<String, dynamic>? get _franja => _turnos.where((t) => t['codigo'] == _turno).firstOrNull;
 
   @override
   void initState() {
     super.initState();
     Api.instancia.entregaEstimada().then((f) { if (mounted) setState(() => _estimada = f); }).catchError((_) {});
+    Api.instancia.turnosEntrega().then((t) { if (mounted) setState(() => _turnos = t); }).catchError((_) {});
     _cargarDirecciones();
   }
 
@@ -439,6 +444,7 @@ class _ConfirmarPedidoState extends State<ConfirmarPedido> {
         direccion: _dir.text.trim(),
         observaciones: _obs.text.trim(),
         comprobanteTipo: _comp,
+        turno: _turno,
       );
       carrito.value = {};
       nav.popUntil((r) => r.isFirst);
@@ -460,13 +466,25 @@ class _ConfirmarPedidoState extends State<ConfirmarPedido> {
   @override
   Widget build(BuildContext context) {
     final t = totalesCarrito(widget.productos);
-    final valido = carrito.value.isNotEmpty && _dir.text.trim().length >= 5;
+    final valido = carrito.value.isNotEmpty && _dir.text.trim().length >= 5 && (_turnos.isEmpty || _turno != null);
+    final franja = _franja;
     return Scaffold(
       appBar: AppBar(title: const Text('Confirmar pedido')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         Text('Entrega', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
-        Text(_estimada == null ? 'Te llevamos tu pedido a tu tienda.' : 'Llega a tu tienda el ${fechaCorta(_estimada!)}.', style: const TextStyle(fontSize: 13.5)),
+        if (_turnos.isNotEmpty) ...[
+          const Text('¿Cuándo lo quieres?', style: TextStyle(fontSize: 13, color: TantaColors.textMuted)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final t in _turnos)
+              ChoiceChip(label: Text('${t['entrega']} del ${fechaCorta('${t['fecha']}')}'), selected: _turno == t['codigo'], onSelected: (_) => setState(() => _turno = '${t['codigo']}')),
+          ]),
+          const SizedBox(height: 8),
+        ],
+        Text(franja != null ? 'Llega a tu tienda el ${fechaCorta('${franja['fecha']}')} en la ${'${franja['entrega']}'.toLowerCase()}.'
+            : _turnos.isNotEmpty ? 'Elige si lo quieres en la mañana o en la tarde.'
+            : _estimada == null ? 'Te llevamos tu pedido a tu tienda.' : 'Llega a tu tienda el ${fechaCorta(_estimada!)}.', style: const TextStyle(fontSize: 13.5)),
         const SizedBox(height: 12),
         if (_dirs.isEmpty) ...[
           const Text('Aún no tienes direcciones de entrega: agrega la de tu tienda (queda en Mi perfil).', style: TextStyle(fontSize: 13, color: TantaColors.textMuted)),
@@ -579,4 +597,39 @@ class _Producto extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Informe QA/UX: aviso a los clientes para que hagan su pedido (turno noche desde las 20:00, día desde las 07:00, administrable).
+/// Al cerrar Producción el turno, la fecha pasa al día siguiente y el aviso lo dice.
+class AvisoTurnos extends StatefulWidget {
+  const AvisoTurnos({super.key, this.alPedir});
+  final VoidCallback? alPedir;
+  @override
+  State<AvisoTurnos> createState() => _AvisoTurnosState();
+}
+
+class _AvisoTurnosState extends State<AvisoTurnos> {
+  List<Map<String, dynamic>> _turnos = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    Api.instancia.turnosEntrega().then((t) { if (mounted) setState(() => _turnos = t.where((x) => x['aviso'] == true).toList()); }).catchError((_) {});
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        for (final t in _turnos)
+          Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            color: TantaColors.stateWarnBg,
+            child: ListTile(
+              leading: const Icon(Icons.notifications_active_outlined, color: TantaColors.stateWarn),
+              title: Text('Haz tu pedido para la ${'${t['entrega']}'.toLowerCase()} del ${fechaCorta('${t['fecha']}')}'),
+              subtitle: Text('Se recibe hasta que Producción cierre el turno ${'${t['nombre']}'.toLowerCase()}; después pasa al día siguiente.'),
+              trailing: widget.alPedir == null ? null : const Icon(Icons.chevron_right),
+              onTap: widget.alPedir,
+            ),
+          ),
+      ]);
 }

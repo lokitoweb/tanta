@@ -171,10 +171,51 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
 
   List<_Pestana> get _pestanas {
     final api = Api.instancia;
+    final inicio = _Pestana('Inicio', Icons.home_outlined, Icons.home,
+        _PanelInicio(datos: _datos, version: _version, irA: _irA, onRecargar: _recargar));
+    final perfil = _Pestana('Perfil', Icons.person_outline, Icons.person, Perfil(onSalir: widget.onSalir));
+    // Informe QA/UX (03/12/2026): barra inferior de hasta 5 opciones según el perfil. Cada pestaña sigue
+    // existiendo solo con su permiso; un rol con varias áreas (Gerencia, Administración) ve la barra completa.
+    switch (perfilApp(api, _datos)) {
+      case PerfilApp.cliente:
+        return [
+          inicio,
+          _Pestana('Pedido', Icons.add_circle_outline, Icons.add_circle, Catalogo(datos: _datos)),
+          _Pestana('Mis pedidos', Icons.receipt_long_outlined, Icons.receipt_long, MisPedidos(productos: _productos), propia: true),
+          _Pestana('Deudas', Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, const EstadoCuenta(), propia: true),
+          perfil,
+        ];
+      case PerfilApp.vendedor:
+        return [
+          inicio,
+          if (api.puede('ventas.stock')) _Pestana('Venta', Icons.shopping_cart_outlined, Icons.shopping_cart, VentaStock(datos: _datos), propia: true),
+          _Pestana('Mis pedidos', Icons.receipt_long_outlined, Icons.receipt_long, Pedidos(datos: _datos)),
+          if (api.puede('cobranza.ver')) _Pestana('Cobranza', Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, const Cobranza()),
+          perfil,
+        ];
+      case PerfilApp.almacen:
+        return [
+          inicio,
+          if (api.puede('despacho.ver')) _Pestana('Despacho', Icons.local_shipping_outlined, Icons.local_shipping, const Despacho()),
+          if (api.puede('compras.verificar')) _Pestana('Compras', Icons.fact_check_outlined, Icons.fact_check, const VerificarCompras(), propia: true),
+          _Pestana('Almacén', Icons.inventory_2_outlined, Icons.inventory_2, Almacen(datos: _datos)),
+          perfil,
+        ];
+      case PerfilApp.produccion:
+        return [
+          inicio,
+          _Pestana('Hoja producción', Icons.assignment_outlined, Icons.assignment, const HojaProduccion(), propia: true),
+          _Pestana('Historial', Icons.history, Icons.history, const HistorialProduccion(), propia: true),
+          // Informe QA/UX: pedidos que no entraron a la hoja de hoy por su turno.
+          _Pestana('Pedidos pendientes', Icons.pending_actions_outlined, Icons.pending_actions, const PedidosPendientesProduccion(), propia: true),
+          perfil,
+        ];
+      case PerfilApp.general:
+        break;
+    }
     // Cada pestaña existe solo si el servidor confirmó el permiso.
     return [
-      _Pestana('Panel', Icons.home_outlined, Icons.home,
-          _PanelInicio(datos: _datos, version: _version, irA: _irA, onRecargar: _recargar)),
+      inicio,
       if (api.puede('produccion.ver'))
         _Pestana('Producción', Icons.local_fire_department_outlined, Icons.local_fire_department,
             Produccion(datos: _datos)),
@@ -193,7 +234,7 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
         _Pestana('Catálogo', Icons.bakery_dining_outlined, Icons.bakery_dining,
             Catalogo(datos: _datos)),
       // Todos los roles: datos, contraseña, privacidad y eliminar cuenta (exigido por las tiendas).
-      _Pestana('Perfil', Icons.person_outline, Icons.person, Perfil(onSalir: widget.onSalir)),
+      perfil,
     ];
   }
 
@@ -219,7 +260,11 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
 
   /// Accesos rápidos del panel: salta a la pestaña por su título.
   void _irA(String titulo) {
-    final i = _pestanas.indexWhere((p) => p.titulo == titulo);
+    final ps = _pestanas;
+    // La misma sección se llama distinto según el perfil (Catálogo → Pedido, Pedidos → Mis pedidos).
+    const alias = {'Catálogo': 'Pedido', 'Pedidos': 'Mis pedidos', 'Mi estado de cuenta': 'Deudas'};
+    var i = ps.indexWhere((p) => p.titulo == titulo);
+    if (i < 0 && alias[titulo] != null) i = ps.indexWhere((p) => p.titulo == alias[titulo]);
     if (i >= 0) setState(() => _indice = i);
   }
 
@@ -228,7 +273,8 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
     final pestanas = _pestanas;
     final indice = _indice.clamp(0, pestanas.length - 1);
     return Scaffold(
-      appBar: AppBar(
+      // Una pestaña con pantalla propia (Mis pedidos, Deudas, Venta…) ya trae su título: no se duplica.
+      appBar: pestanas[indice].propia ? null : AppBar(
         titleSpacing: 20,
         title: Row(
           children: [
@@ -287,11 +333,27 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
 }
 
 class _Pestana {
-  _Pestana(this.titulo, this.icono, this.iconoActivo, this.vista);
+  _Pestana(this.titulo, this.icono, this.iconoActivo, this.vista, {this.propia = false});
   final String titulo;
   final IconData icono;
   final IconData iconoActivo;
   final Widget vista;
+  /// La vista es una pantalla completa (con su propio título): la barra superior del inicio no se muestra.
+  final bool propia;
+}
+
+/// Perfil de la app para la barra inferior (informe QA/UX, 03/12/2026). Se deduce de los permisos del rol
+/// (administrables en Sistema → Roles), no del nombre: un rol con varias áreas cae en «general».
+enum PerfilApp { cliente, vendedor, almacen, produccion, general }
+
+PerfilApp perfilApp(Api api, Map<String, dynamic> datos) {
+  if (esTienda(api, datos)) return PerfilApp.cliente;
+  if (api.puede('costos.ver')) return PerfilApp.general;
+  final gestionaPedidos = api.puede('pedidos.gestionar');
+  if ((api.puede('produccion.ejecutar') || api.puede('produccion.planificar')) && !gestionaPedidos && !trabajaAlmacen(api)) return PerfilApp.produccion;
+  if (trabajaAlmacen(api) && !gestionaPedidos && !api.puede('produccion.ejecutar')) return PerfilApp.almacen;
+  if (gestionaPedidos && api.puede('cobranza.registrar') && !trabajaAlmacen(api) && !api.puede('produccion.ejecutar')) return PerfilApp.vendedor;
+  return PerfilApp.general;
 }
 
 /// Franja que aparece solo cuando hay operaciones sin enviar.
@@ -448,20 +510,25 @@ class _PanelInicio extends StatelessWidget {
             for (var i = 0; i < kpis.length; i++) SizedBox(width: ancho(i), height: 108, child: kpis[i]),
           ]);
         })),
+        // Producción: lotes cuyos pedidos ya se cerraron y falta grabar lo producido para que entren a Almacén.
+        // Informe QA/UX: aviso para pedir según el turno (noche desde las 20:00, día desde las 07:00).
+        if (perfilApp(api, datos) == PerfilApp.cliente) ...[
+          const SizedBox(height: 16),
+          entra(AvisoTurnos(alPedir: () => irA('Pedido'))),
+        ],
+        if (perfilApp(api, datos) == PerfilApp.produccion) ...[
+          const SizedBox(height: 16),
+          entra(const _LotesPorGrabar()),
+        ],
         if (accesos.isNotEmpty) ...[
           const SizedBox(height: 22),
           entra(const TituloSeccion('Accesos rápidos')),
           const SizedBox(height: 10),
-          // Una sola fila horizontal (Android e iOS): se desliza si no caben.
-          entra(SizedBox(
-            height: 40,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: accesos.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (_, i) => accesos[i],
-            ),
-          )),
+          // Cuadrícula de 2 columnas: todos los botones completos, sin cortes ni desplazamiento oculto.
+          entra(LayoutBuilder(builder: (_, c) {
+            final ancho = ((c.maxWidth - 10) / 2).floorToDouble();
+            return Wrap(spacing: 10, runSpacing: 10, children: [for (final a in accesos) SizedBox(width: ancho, child: a)]);
+          })),
         ],
         if (actividad.length > 1) ...[
           const SizedBox(height: 22),
@@ -494,13 +561,45 @@ class _PanelInicio extends StatelessWidget {
 
   /// Botones a las pestañas que el rol realmente tiene.
   List<Widget> _accesos(BuildContext context, Api api) {
-    Widget chip(String titulo, IconData icono) =>
-        ActionChip(avatar: Icon(icono, size: 18), label: Text(titulo), onPressed: () => irA(titulo));
-    // Registrar: abre la pantalla de la acción; el servidor vuelve a validar el permiso.
-    Widget accion(String titulo, IconData icono, Widget pantalla) => ActionChip(
-          avatar: Icon(icono, size: 18), label: Text(titulo),
-          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => pantalla)),
+    Widget boton(String titulo, IconData icono, VoidCallback alPulsar) => OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 12), backgroundColor: TantaColors.surfaceCard,
+              foregroundColor: TantaColors.textPrimary, side: const BorderSide(color: TantaColors.borderSubtle)),
+          icon: Icon(icono, size: 19),
+          label: Text(titulo, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+          onPressed: alPulsar,
         );
+    Widget chip(String titulo, IconData icono) => boton(titulo, icono, () => irA(titulo));
+    // Registrar: abre la pantalla de la acción; el servidor vuelve a validar el permiso.
+    Widget accion(String titulo, IconData icono, Widget pantalla) =>
+        boton(titulo, icono, () => Navigator.push(context, MaterialPageRoute(builder: (_) => pantalla)));
+    // Informe QA/UX: cada perfil ve solo sus accesos (el resto ya está en la barra inferior).
+    switch (perfilApp(api, datos)) {
+      case PerfilApp.cliente:
+        return const [];
+      case PerfilApp.vendedor:
+        return [
+          if (api.puede('caja.abrir')) accion('Apertura / cierre', Icons.point_of_sale_outlined, const CajaChica()),
+          if (api.puede('gastos.registrar')) accion('Gastos', Icons.receipt_long_outlined, const Gastos()),
+          if (api.puede('reclamos.ver')) accion('Reclamos', Icons.support_agent_outlined, const Reclamos()),
+          if (api.puede('promociones.gestionar')) accion('Promos', Icons.local_offer_outlined, Promociones(productos: (datos['productos'] as List? ?? const []).cast<Map<String, dynamic>>().where((p) => p['insumoId'] == null).toList())),
+        ];
+      case PerfilApp.almacen:
+        return [
+          if (api.puede('inventario.mover')) accion('Registrar baja', Icons.remove_shopping_cart_outlined, BajaInventario(datos: datos)),
+          // «Inventario» = conteo físico: se cuenta el stock y, al aprobarlo, se actualiza.
+          if (api.puede('inventario.mover') || api.puede('conteo.aprobar')) accion('Inventario', Icons.fact_check_outlined, Conteos(datos: datos)),
+          if (api.puede('requisiciones.atender')) accion('Requisiciones', Icons.assignment_turned_in_outlined, const Requisiciones()),
+        ];
+      case PerfilApp.produccion:
+        return [
+          if (api.puede('produccion.planificar')) accion('Nueva OP', Icons.add_task_outlined, NuevaOrden(datos: datos)),
+          accion('Órdenes de producción', Icons.local_fire_department_outlined,
+              Scaffold(appBar: AppBar(title: const Text('Órdenes de producción')), body: Produccion(datos: datos))),
+        ];
+      case PerfilApp.general:
+        break;
+    }
     return [
       if (api.puede('ventas.stock')) accion('Venta de stock', Icons.inventory_outlined, VentaStock(datos: datos)),
       if (api.puede('ventas.registrar')) accion('Nueva venta', Icons.point_of_sale_outlined, NuevaVenta(datos: datos)),
@@ -552,8 +651,6 @@ class _PanelInicio extends StatelessWidget {
 
   /// Los indicadores nacen de los permisos: cada perfil ve lo que le sirve.
   List<Widget> _kpis(BuildContext context, Api api, Map<String, dynamic> datos, Map<String, dynamic> k) {
-    Widget abre(Widget kpi, Widget pantalla) => Pulsable(radio: 8,
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => pantalla)), child: kpi);
     final lista = <Widget>[];
 
     if (api.puede('costos.ver')) {
@@ -570,7 +667,10 @@ class _PanelInicio extends StatelessWidget {
       ]);
     }
 
-    if (api.puede('pedidos.ver')) {
+    // Producción: la primera tarjeta cuenta las hojas de producción activas (no los pedidos).
+    if (perfilApp(api, datos) == PerfilApp.produccion) {
+      lista.add(const _HojasKpi());
+    } else if (api.puede('pedidos.ver')) {
       final pedidos = (datos['pedidos'] as List?) ?? const [];
       final abiertos = pedidos.where((p) => !['ENTREGADO', 'CANCELADO'].contains('${p['estado']}')).length;
       lista.add(Kpi(etiqueta: 'Pedidos abiertos', valor: '$abiertos', nota: '${pedidos.length} en el período'));
@@ -606,11 +706,11 @@ class _PanelInicio extends StatelessWidget {
       // Saldo = compras a crédito aún no pagadas (cuentas por cobrar); un pedido suma deuda recién al venderse a crédito.
       final deudas = _n(datos['misDeudas']).toInt();
       final pedidos = _n(datos['misPedidosTotal'] ?? (datos['misPedidos'] as List?)?.length).toInt();
-      lista.add(abre(Kpi(etiqueta: 'Mi saldo', valor: dinero(_n(datos['miSaldo'])),
-          nota: deudas == 0 ? 'estás al día' : '$deudas ${deudas == 1 ? 'compra' : 'compras'} a crédito por pagar',
-          tono: deudas > 0 ? TantaColors.stateDanger : TantaColors.stateOk), const EstadoCuenta()));
-      lista.add(abre(Kpi(etiqueta: 'Mis pedidos', valor: '$pedidos', nota: 'en total · toca para verlos'),
-          MisPedidos(productos: (datos['productos'] as List? ?? const []).cast<Map<String, dynamic>>())));
+      // «Mis deudas» (antes «Mi saldo»): lo que falta pagar; pagado por adelantado o después, queda en cero.
+      lista.add(Pulsable(radio: 8, onTap: () => irA('Deudas'), child: Kpi(etiqueta: 'Mis deudas', valor: dinero(_n(datos['miSaldo'])),
+          nota: deudas == 0 ? 'estás al día' : '$deudas ${deudas == 1 ? 'compra' : 'compras'} por pagar',
+          tono: deudas > 0 ? TantaColors.stateDanger : TantaColors.stateOk)));
+      lista.add(Pulsable(radio: 8, onTap: () => irA('Mis pedidos'), child: Kpi(etiqueta: 'Mis pedidos', valor: '$pedidos', nota: 'en total · toca para verlos')));
     }
 
     return lista;
@@ -633,3 +733,83 @@ bool trabajaAlmacen(Api api) => api.puede('inventario.mover') || api.puede('requ
 /// Tienda para pedir: una cuenta de cliente (el servidor envía su saldo) con permiso de catálogo.
 /// El personal no compra para sí: registra pedidos de sus clientes desde Pedidos.
 bool esTienda(Api api, Map<String, dynamic> datos) => api.puede('catalogo.ver') && datos.containsKey('miSaldo');
+
+/// Hojas de producción activas (pedidos cerrados y producción en curso): primera tarjeta del perfil Producción.
+class _HojasKpi extends StatefulWidget {
+  const _HojasKpi();
+  @override
+  State<_HojasKpi> createState() => _HojasKpiState();
+}
+
+class _HojasKpiState extends State<_HojasKpi> {
+  List<dynamic>? _hojas;
+  @override
+  void initState() {
+    super.initState();
+    Api.instancia.hojasProduccion().then((l) { if (mounted) setState(() => _hojas = l); }).catchError((_) => null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activas = (_hojas ?? const []).where((h) => h['estado'] == 'EN_PRODUCCION').length;
+    return Kpi(etiqueta: 'Hojas de producción', valor: _hojas == null ? '—' : '$activas',
+        nota: activas == 0 ? 'ninguna en producción' : 'en producción ahora', tono: activas > 0 ? TantaColors.stateWarn : null);
+  }
+}
+
+/// Lotes producidos que aún no se grabaron (sus panes no entraron a Almacén): lista con alerta para el maestro panadero.
+class _LotesPorGrabar extends StatefulWidget {
+  const _LotesPorGrabar();
+  @override
+  State<_LotesPorGrabar> createState() => _LotesPorGrabarState();
+}
+
+class _LotesPorGrabarState extends State<_LotesPorGrabar> {
+  List<Map<String, dynamic>>? _lotes;
+  Future<void> _cargar() async {
+    try {
+      final l = (await Api.instancia.hojasProduccion()).cast<Map<String, dynamic>>().where((h) => h['estado'] == 'EN_PRODUCCION').toList();
+      if (mounted) setState(() => _lotes = l);
+    } catch (_) {/* sin red: no se muestra */}
+  }
+
+  @override
+  void initState() { super.initState(); _cargar(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = _lotes;
+    if (l == null || l.isEmpty) return const SizedBox.shrink();
+    String dma(String x) => x.split('-').reversed.join('/');
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: TantaColors.stateWarnBg, borderRadius: BorderRadius.circular(8), border: Border.all(color: TantaColors.stateWarn.withValues(alpha: 0.35))),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.warning_amber_rounded, color: TantaColors.stateWarn),
+          const SizedBox(width: 10),
+          Expanded(child: Text('${l.length == 1 ? 'Hay 1 lote' : 'Hay ${l.length} lotes'} sin grabar. Cierra la producción del turno para que los panes entren al stock de Almacén.',
+              style: const TextStyle(fontSize: 13, height: 1.35, fontWeight: FontWeight.w600))),
+        ]),
+      ),
+      const SizedBox(height: 14),
+      const TituloSeccion('Lotes pendientes por grabar a Almacén'),
+      const SizedBox(height: 8),
+      Panel(padding: EdgeInsets.zero, child: Column(children: [
+        for (final (i, h) in l.indexed) ...[
+          if (i > 0) const Divider(height: 1, indent: 16, endIndent: 16),
+          ListTile(
+            leading: const Icon(Icons.local_fire_department_outlined, color: TantaColors.stateWarn),
+            title: Text('${h['codigo']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text('Entrega ${dma('${h['fecha']}')}${h['turnoNombre'] == null ? '' : ' · turno ${'${h['turnoNombre']}'.toLowerCase()}'}'),
+            trailing: const Text('Grabar', style: TextStyle(fontWeight: FontWeight.w700, color: TantaColors.stateWarn)),
+            onTap: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => DetalleHoja(codigo: '${h['codigo']}')));
+              _cargar();
+            },
+          ),
+        ],
+      ])),
+    ]);
+  }
+}

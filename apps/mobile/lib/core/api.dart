@@ -611,9 +611,13 @@ class Api {
 
   /// El cliente no elige forma de pago al pedir: cómo paga (o si queda debiendo) se registra al entregar.
   /// La fecha de entrega la calcula el servidor con la hora de corte; va a la tienda del cliente.
-  Future<Map<String, dynamic>> crearPedido({required List<Map<String, dynamic>> items, String observaciones = '', String direccion = '', String? comprobanteTipo}) async =>
-      await _post('/pedidos', {'items': items, 'observaciones': observaciones, 'direccion': direccion, if (comprobanteTipo != null) 'comprobanteTipo': comprobanteTipo},
+  Future<Map<String, dynamic>> crearPedido({required List<Map<String, dynamic>> items, String observaciones = '', String direccion = '', String? comprobanteTipo, String? turno}) async =>
+      await _post('/pedidos', {'items': items, 'observaciones': observaciones, 'direccion': direccion, if (comprobanteTipo != null) 'comprobanteTipo': comprobanteTipo, if (turno != null) 'turno': turno},
           idempotente: true) as Map<String, dynamic>;
+  /// Franjas de entrega (mañana, tarde) con la fecha que tendría un pedido hecho ahora y si toca el aviso para pedir.
+  Future<List<Map<String, dynamic>>> turnosEntrega() async => (await _get('/pedidos/turnos') as List).cast<Map<String, dynamic>>();
+  /// Pedidos confirmados que aún no entran a la hoja de hoy por su turno.
+  Future<List<dynamic>> pedidosPendientesProduccion() async => await _get('/produccion/pendientes') as List<dynamic>;
   Future<String> entregaEstimada() async => '${(await _get('/pedidos/entrega-estimada') as Map)['fecha']}';
   Future<List<dynamic>> promocionesVigentes() async => await _get('/promociones/vigentes') as List<dynamic>;
   Future<Map<String, dynamic>> corregirPedido(String codigo, List<Map<String, dynamic>> items) async =>
@@ -630,7 +634,9 @@ class Api {
   Future<Map<String, dynamic>> registrarGasto(Map<String, dynamic> datos) async => await _post('/pagos-costos', datos, idempotente: true) as Map<String, dynamic>;
 
   // Hoja de producción
-  Future<Map<String, dynamic>> hojaProduccion(String? fecha) async => await _get('/produccion/hoja${fecha == null ? '' : '?fecha=$fecha'}') as Map<String, dynamic>;
+  /// Con turno: solo los pedidos de ese turno (y los sin turno).
+  Future<Map<String, dynamic>> hojaProduccion(String? fecha, {String? turno}) async =>
+      await _get('/produccion/hoja?${[if (fecha != null) 'fecha=$fecha', if (turno != null) 'turno=$turno'].join('&')}') as Map<String, dynamic>;
   Future<List<dynamic>> hojasProduccion() async => await _get('/produccion/hojas') as List<dynamic>;
   Future<Map<String, dynamic>> detalleHoja(String codigo) async => await _get('/produccion/hojas/${Uri.encodeComponent(codigo)}') as Map<String, dynamic>;
   /// [turno]: del catálogo Turnos de producción (obligatorio mientras haya alguno activo).
@@ -673,6 +679,10 @@ class Api {
   /// [pagaEl]: fecha (aaaa-mm-dd) en que el cliente paga lo que queda; la deuda vence ese día.
   Future<Map<String, dynamic>> entregarPedido(String codigo, {List<Map<String, dynamic>> pagos = const [], String observaciones = '', String? voucher, String? pagaEl, String? claveIdempotencia}) async =>
       await _enviar('PATCH', '/pedidos/$codigo/estado', {'estado': 'ENTREGADO', 'motivo': '', 'observaciones': observaciones, 'pagos': pagos, 'voucher': voucher, 'pagaEl': pagaEl}, claveIdempotencia: claveIdempotencia) as Map<String, dynamic>;
+
+  /// Pago adelantado de un pedido confirmado y aún no despachado (total o parcial); no cambia su estado.
+  Future<Map<String, dynamic>> pagarPedido(String codigo, List<Map<String, dynamic>> pagos, {String? voucher}) async =>
+      await _post('/pedidos/$codigo/pagos', {'pagos': pagos, 'voucher': voucher}, idempotente: true) as Map<String, dynamic>;
 
   /// Caja del vendedor: lo cobrado hoy por forma de pago, recibos, entregas y su rendición.
   Future<Map<String, dynamic>> miDia() async => await _get('/cobranza/mi-dia') as Map<String, dynamic>;

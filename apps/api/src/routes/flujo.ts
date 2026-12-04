@@ -1,10 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { tieneAnticipo, MSG_ANTICIPO } from './cobranza.js';
 import { z } from 'zod';
 import { q, tx, uno, num, type Cliente } from '../db.js';
 import { autenticar, exigir, error, proyectarCostos } from '../seguridad.js';
 import { auditar } from '../auditoria.js';
 import { emitirEvento, guardarPdf } from './sistema.js';
-import { avisar } from './notificaciones.js';
+import { avisar, notificar } from './notificaciones.js';
 
 import { presentacionesDe, congelarReceta } from './operaciones.js';
 import { preciosCliente, escalar } from '../precios.js';
@@ -64,14 +65,44 @@ async function requerimiento(productoId: string, cantidad: number, criterio: Cri
 const hoyMasDias = (ms: number) => new Date(Date.now() - 5 * 3_600_000 + ms).toISOString();
 
 /** Entrega al día siguiente; el mismo día si se pide antes de la hora de corte (parámetro administrable). */
-export async function fechaEntregaSugerida(horasMinimas = 0): Promise<string> {
+export async function fechaEntregaSugerida(horasMinimas = 0, turno: string | null = null): Promise<string> {
   const corte = (await uno<{ valor: string }>("SELECT valor FROM core.parametro WHERE clave = 'hora_corte_mismo_dia'"))?.valor ?? '00:00';
   const ahora = hoyMasDias(0);
   const base = ahora.slice(11, 16) < corte ? ahora.slice(0, 10) : hoyMasDias(86_400_000).slice(0, 10);
   // Un producto con anticipación propia corre la entrega en lugar de rechazar el pedido.
   const minima = hoyMasDias(horasMinimas * 3_600_000).slice(0, 10);
   // Word 04: iniciada la producción de una fecha (ya tiene hoja), los pedidos nuevos pasan a la siguiente.
+  // Con turno (Informe QA/UX): cerrado ese turno, el pedido pasa al mismo turno del día siguiente; los otros turnos siguen abiertos.
+  if (turno) return (await uno<{ f: string }>('SELECT core.entrega_libre($1::date, $2)::text f', [base > minima ? base : minima, turno]))!.f;
   return (await uno<{ f: string }>('SELECT core.entrega_libre($1::date)::text f', [base > minima ? base : minima]))!.f;
+}
+
+/**
+ * Informe QA/UX: push a los clientes para que hagan su pedido, al llegar la hora «aviso desde» de cada turno
+ * (noche 20:00, día 07:00; administrable). Una vez por turno y día (core.aviso_turno_enviado); dice la fecha de entrega
+ * que tendría el pedido, que ya considera si Producción cerró el turno.
+ */
+export async function despacharAvisosTurno(): Promise<void> {
+  const ahora = hoyMasDias(0), hora = ahora.slice(11, 16), dia = ahora.slice(0, 10);
+  const ts = await q<{ codigo: string; nombre: string; entrega: string; aviso_desde: string; hora_fin: string | null }>(
+    `SELECT codigo, nombre, entrega, aviso_desde, hora_fin FROM core.turno_produccion WHERE activo AND entrega IS NOT NULL AND aviso_desde IS NOT NULL`);
+  for (const t of ts) {
+    // Desde la hora de aviso hasta el fin del turno, o hasta medianoche si el turno la cruza (noche): así sale una sola vez por día.
+    if (hora < t.aviso_desde || (t.hora_fin && t.hora_fin > t.aviso_desde && hora >= t.hora_fin)) continue;
+    const nuevo = await uno('INSERT INTO core.aviso_turno_enviado (turno, dia) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING turno', [t.codigo, dia]);
+    if (!nuevo) continue;
+    const fecha = (await fechaEntregaSugerida(0, t.codigo)).split('-').reverse().join('/');
+    const clientes = await q<{ id: string }>(`SELECT id FROM core.usuario WHERE cliente_id IS NOT NULL AND estado = 'ACTIVO'`);
+    await notificar(clientes.map((u) => ({ usuarioId: u.id })), { tipo: 'pedido', titulo: `Haz tu pedido para la ${t.entrega.toLowerCase()} del ${fecha}`,
+      cuerpo: `Ya puedes pedir. Se recibe hasta que Producción cierre el turno ${t.nombre.toLowerCase()}; después pasa al día siguiente.`, ruta: '/catalogo' });
+  }
+}
+
+/** Turno elegido para la entrega: activo y ofrecido al cliente (tiene franja de entrega). */
+async function turnoEntrega(c: Cliente, codigo: string) {
+  const t = (await c.query<{ codigo: string; nombre: string }>('SELECT codigo, nombre FROM core.turno_produccion WHERE codigo = $1 AND activo AND entrega IS NOT NULL', [codigo])).rows[0];
+  if (!t) throw Object.assign(new Error('Ese turno de entrega no existe o está inactivo.'), { status: 422 });
+  return t;
 }
 
 type ItemPedido = { productoId: string; cantidad: number; presentacion?: string; promocionId?: string };
@@ -219,6 +250,20 @@ export async function rutasFlujo(app: FastifyInstance) {
   // Cuándo llegaría un pedido hecho ahora: el cliente lo ve antes de confirmar.
   app.get('/pedidos/entrega-estimada', { preHandler: autenticar }, async () => ({ fecha: await fechaEntregaSugerida() }));
 
+  // Informe QA/UX: franjas de entrega (mañana, tarde) con la fecha que tendría un pedido hecho ahora y si toca avisar a los clientes
+  // (desde «aviso desde» hasta el fin del turno; al cerrarlo Producción, la fecha pasa al día siguiente).
+  app.get('/pedidos/turnos', { preHandler: autenticar }, async () => {
+    const ahora = hoyMasDias(0).slice(11, 16);
+    const ts = await q<{ codigo: string; nombre: string; entrega: string; dia_anterior: boolean; hora_inicio: string | null; hora_fin: string | null; aviso_desde: string | null }>(
+      'SELECT codigo, nombre, entrega, dia_anterior, hora_inicio, hora_fin, aviso_desde FROM core.turno_produccion WHERE activo AND entrega IS NOT NULL ORDER BY orden, codigo');
+    return Promise.all(ts.map(async (t) => {
+      const desde = t.aviso_desde, hasta = t.hora_fin;
+      const aviso = !!desde && !!hasta && (desde <= hasta ? ahora >= desde && ahora < hasta : ahora >= desde || ahora < hasta);
+      return { codigo: t.codigo, nombre: t.nombre, entrega: t.entrega, diaAnterior: t.dia_anterior, horaInicio: t.hora_inicio, horaFin: t.hora_fin, avisoDesde: desde,
+        fecha: await fechaEntregaSugerida(0, t.codigo), aviso };
+    }));
+  });
+
   /* --------------------------------------------------------------- pedidos */
   const NuevoPedido = z.object({
     clienteId: z.string().uuid().optional(),
@@ -233,6 +278,8 @@ export async function rutasFlujo(app: FastifyInstance) {
     direccion: z.string().trim().max(200).default(''),
     // Boleta, factura o nota de pedido (Maestros → Catálogos → Comprobantes de venta).
     comprobanteTipo: z.string().trim().toUpperCase().max(20).optional(),
+    // Informe QA/UX: entrega en la mañana (turno noche) o en la tarde (turno día). Sin turno: entra a la primera hoja de su fecha.
+    turno: z.string().trim().toUpperCase().max(20).optional(),
     // Sin forma de pago: el cliente no paga al pedir. Cómo paga (o si queda debiendo) se registra al entregar.
   }).refine((d) => d.tipoEntrega !== 'DELIVERY' || d.direccion.length >= 5, { message: 'Indica la dirección de entrega.', path: ['direccion'] });
 
@@ -267,7 +314,12 @@ export async function rutasFlujo(app: FastifyInstance) {
         const agotadas = await reservarPromos(c, lineas);
         // Oferta y pedido regular van separados: la oferta sale del stock (sin producción) y se cobra aparte.
         const regulares = lineas.filter((l) => !l.promocionId), ofertas = lineas.filter((l) => l.promocionId);
-        const fechaEntrega = fechaPedida ?? await fechaEntregaSugerida(regulares.length ? horas : 0);
+        const turno = d.turno && regulares.length ? await turnoEntrega(c, d.turno) : null;
+        const fechaEntrega = fechaPedida ?? await fechaEntregaSugerida(regulares.length ? horas : 0, turno?.codigo ?? null);
+        // El personal fija la fecha: si Producción ya cerró ese turno de esa fecha, el pedido no entraría a ninguna hoja.
+        if (fechaPedida && turno && (await c.query<{ f: string }>('SELECT core.entrega_libre($1::date, $2)::text f', [fechaPedida, turno.codigo])).rows[0].f !== fechaPedida) {
+          throw Object.assign(new Error(`Producción ya cerró el turno ${turno.nombre.toLowerCase()} del ${fechaPedida.split('-').reverse().join('/')}: elige otra fecha o turno.`), { status: 409 });
+        }
         // PED-04 / CP-09: si el personal fija la fecha, respeta la anticipación del producto más exigente (hora de Lima, UTC−5).
         const entrega = Date.parse(`${fechaEntrega}T${d.horaEntrega || '23:59'}:00-05:00`);
         if (fechaPedida && horas > 0 && entrega < Date.now() + horas * 3_600_000) {
@@ -284,12 +336,12 @@ export async function rutasFlujo(app: FastifyInstance) {
           const estado = esOferta && estadoInicial === 'CONFIRMADO' ? 'LISTO' : estadoInicial;
           const cod = (await c.query<{ n: string }>(`SELECT 'PED-' || to_char(now(),'YYYY') || '-' || lpad(nextval('core.pedido_correlativo_seq')::text, 6, '0') n`)).rows[0].n;
           const ped = (await c.query<{ id: string }>(
-            `INSERT INTO core.pedido (codigo, cliente_id, cliente, vendedor, estado, total, fecha_entrega, hora_entrega, observaciones, creado_por, tipo_entrega, direccion, confirmado_en, comprobante_tipo, es_oferta)
-             VALUES ($1,$2,$3,$4,$10,$5,$6,$7,$8,$9,$11,$12, CASE WHEN $10 <> 'REGISTRADO' THEN now() END, $13, $14) RETURNING id`,
+            `INSERT INTO core.pedido (codigo, cliente_id, cliente, vendedor, estado, total, fecha_entrega, hora_entrega, observaciones, creado_por, tipo_entrega, direccion, confirmado_en, comprobante_tipo, es_oferta, turno)
+             VALUES ($1,$2,$3,$4,$10,$5,$6,$7,$8,$9,$11,$12, CASE WHEN $10 <> 'REGISTRADO' THEN now() END, $13, $14, $15) RETURNING id`,
             [cod, clienteId, cli.nombre, yo?.cliente_id ? 'App cliente' : req.usuario!.nombre, total.toFixed(4), fechaEntrega, d.horaEntrega, d.observaciones, req.usuario!.id,
-              estado, tipoEntrega, tipoEntrega === 'DELIVERY' ? direccion : '', comp.codigo, esOferta])).rows[0];
+              estado, tipoEntrega, tipoEntrega === 'DELIVERY' ? direccion : '', comp.codigo, esOferta, esOferta ? null : turno?.codigo ?? null])).rows[0];
           await guardarLineas(c, ped.id, ls);
-          return { id: ped.id, codigo: cod, total: Number(total.toFixed(2)), estado, fechaEntrega, comprobanteTipo: comp.codigo, esOferta };
+          return { id: ped.id, codigo: cod, total: Number(total.toFixed(2)), estado, fechaEntrega, comprobanteTipo: comp.codigo, esOferta, turno: esOferta ? null : turno?.codigo ?? null };
         };
         const pedidos = [...(regulares.length ? [await insertar(regulares, false)] : []), ...(ofertas.length ? [await insertar(ofertas, true)] : [])];
         return { pedidos, agotadas };
@@ -441,6 +493,8 @@ export async function rutasFlujo(app: FastifyInstance) {
              (SELECT v.codigo FROM core.venta v WHERE v.pedido_id = p.id AND v.estado = 'CONFIRMADA' LIMIT 1) AS venta, p.total, p.fecha_entrega::text fecha_entrega, p.hora_entrega, p.observaciones, p.creado_en::text creado_en,
              p.tipo_entrega AS "tipoEntrega", p.direccion, (SELECT ve.placa FROM core.vehiculo ve WHERE ve.id = p.vehiculo_id) vehiculo, p.motivo, p.entregado_en::text AS "entregadoEn", p.entrega_obs AS "entregaObs",
              p.observacion_vendedor AS "observacion", p.observado_en::text AS "observadoEn", p.comprobante_tipo AS "comprobanteTipo", p.es_oferta AS "esOferta",
+             -- Informe QA/UX: turno que produce el pedido y su franja de entrega (mañana, tarde), visible en Producción, Almacén y Despacho.
+             p.turno, (SELECT t.entrega FROM core.turno_produccion t WHERE t.codigo = p.turno) AS "turnoEntrega", (SELECT t.nombre FROM core.turno_produccion t WHERE t.codigo = p.turno) AS "turnoNombre",
              -- Factura de SUNAT subida en PDF: el cliente la descarga desde el detalle del pedido.
              CASE WHEN p.factura_id IS NULL THEN NULL ELSE json_build_object('numero', p.factura_numero, 'url', '/pedidos/' || p.codigo || '/factura', 'subidaEn', p.factura_subida_en) END AS factura,
              -- El comprobante emitido al despachar, para descargarlo (sin costos: solo lo que el cliente pagó).
@@ -450,6 +504,9 @@ export async function rutasFlujo(app: FastifyInstance) {
               FROM core.venta v LEFT JOIN core.tipo_comprobante_venta t ON t.codigo = v.comprobante_tipo
               WHERE v.pedido_id = p.id AND v.estado = 'CONFIRMADA' AND v.serie IS NOT NULL LIMIT 1) AS comprobante,
              (SELECT sum(x.saldo) FROM core.venta v JOIN core.cuenta_por_cobrar x ON x.venta_id = v.id WHERE v.pedido_id = p.id AND v.estado = 'CONFIRMADA') AS "porCobrar",
+             -- Lo pagado del pedido: por adelantado (antes del despacho) y después; «Pagado» cuando cubre el total.
+             (SELECT coalesce(sum(x.monto - x.saldo), 0) FROM core.cuenta_por_cobrar x LEFT JOIN core.venta v ON v.id = x.venta_id
+               WHERE x.estado <> 'ANULADA' AND (x.pedido_id = p.id OR (v.pedido_id = p.id AND v.estado = 'CONFIRMADA'))) AS pagado,
              -- Al entregar sin pago completo, el vendedor elige la fecha de pago: días propuestos y máximo (Parámetros y ficha del cliente).
              CASE WHEN p.estado = 'DESPACHADO' THEN json_build_object('propuesto', core.plazo_pago_propuesto(p.cliente_id), 'maximo', core.plazo_pago_max(p.cliente_id)) END AS "plazoPago",
              coalesce(json_agg(json_build_object('productoId', d.producto_id, 'producto', d.producto, 'cantidad', d.cantidad, 'precio', d.precio_con_igv, 'despachado', d.cantidad_despachada,
@@ -458,7 +515,7 @@ export async function rutasFlujo(app: FastifyInstance) {
       FROM core.pedido p JOIN core.cliente cl ON cl.id = p.cliente_id LEFT JOIN core.pedido_detalle d ON d.pedido_id = p.id
       WHERE ($1::uuid IS NULL OR p.cliente_id = $1) AND ${pedidoVisible('p', 'cl', '$2')}
       GROUP BY p.id ORDER BY p.creado_en DESC LIMIT 200`, [yo?.cliente_id ?? null, yo?.cliente_id ? null : vendedorDe(req.usuario!)]);
-    return filas.map((f) => ({ ...f, total: num(f.total), porCobrar: f.porCobrar === null ? null : num(f.porCobrar), items: (f.items as unknown as Array<Record<string, unknown>>).map((i) => ({ ...i, cantidad: num(i.cantidad), precio: num(i.precio), despachado: num(i.despachado as string),
+    return filas.map((f) => ({ ...f, total: num(f.total), porCobrar: f.porCobrar === null ? null : num(f.porCobrar), pagado: num(f.pagado), items: (f.items as unknown as Array<Record<string, unknown>>).map((i) => ({ ...i, cantidad: num(i.cantidad), precio: num(i.precio), despachado: num(i.despachado as string),
       cantidadPresentacion: i.cantidadPresentacion === null ? null : num(i.cantidadPresentacion as string), precioLista: i.precioLista == null ? null : num(i.precioLista as string) })) }));
   });
 
@@ -476,6 +533,7 @@ export async function rutasFlujo(app: FastifyInstance) {
     if (!['REGISTRADO', 'CONFIRMADO'].includes(ped.estado)) {
       return reply.code(409).send(error(409, 'PEDIDO_EN_CURSO', 'El pedido ya pasó a producción: solo el vendedor puede anularlo.'));
     }
+    if (await tieneAnticipo(ped.id)) return reply.code(409).send(error(409, 'PAGO_ADELANTADO', MSG_ANTICIPO));
     const cambiado = await tx(async (c) => {
       const r = await c.query("UPDATE core.pedido SET estado = 'CANCELADO', motivo = $2 WHERE id = $1 AND estado = $3 RETURNING id", [ped.id, p.data.motivo, ped.estado]);
       if (r.rowCount) await liberarPromos(c, ped.id);

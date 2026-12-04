@@ -48,6 +48,11 @@ export function NuevoPedido({ inicial = [], elegirCliente, onCerrar }: {
   const [comprobante, setComprobante] = useState('');
   useEffect(() => { if (!comprobante && comprobantesVenta[0]) setComprobante(comprobantesVenta[0].codigo); }, [comprobantesVenta, comprobante]);
   useEffect(() => { api<{ fecha: string }>('/pedidos/entrega-estimada').then((r) => setEstimada(r.fecha)).catch(() => {}); }, []);
+  // Informe QA/UX: entrega en la mañana (turno noche) o en la tarde (turno día); obligatoria si hay franjas en el catálogo.
+  const [turnos, setTurnos] = useState<Array<{ codigo: string; nombre: string; entrega: string; fecha: string }>>([]);
+  const [turno, setTurno] = useState('');
+  useEffect(() => { api<Array<{ codigo: string; nombre: string; entrega: string; fecha: string }>>('/pedidos/turnos').then(setTurnos).catch(() => {}); }, []);
+  const franja = turnos.find((t) => t.codigo === turno);
   const [obs, setObs] = useState('');
   const [direccion, setDireccion] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -69,7 +74,7 @@ export function NuevoPedido({ inicial = [], elegirCliente, onCerrar }: {
   };
   const precio = (id: string, pres: string) => (pres ? presDe(id).find((x) => x.presentacion === pres)?.precioConIgv : productos.find((p) => p.id === id)?.precioConIgv) ?? 0;
   const total = items.reduce((s, i) => s + (i.precio ?? precio(i.productoId, i.presentacion)) * (Number(i.cantidad) || 0), 0);
-  const valido = items.length > 0 && items.every((i) => i.productoId && Number(i.cantidad) > 0) && (!fecha || fecha >= hoy()) && (!elegirCliente || clienteId);
+  const valido = items.length > 0 && items.every((i) => i.productoId && Number(i.cantidad) > 0) && (!fecha || fecha >= hoy()) && (!elegirCliente || clienteId) && (!turnos.length || !!turno);
 
   const guardar = async () => {
     setError(null);
@@ -77,7 +82,7 @@ export function NuevoPedido({ inicial = [], elegirCliente, onCerrar }: {
     try {
       const r = await api<{ codigo: string; pedidos?: Array<{ codigo: string; esOferta: boolean }> }>('/pedidos', {
         method: 'POST', conIdempotencia: true,
-        body: { ...(elegirCliente ? { clienteId } : {}), items: items.map((i) => ({ productoId: i.productoId, cantidad: Number(i.cantidad), ...(i.presentacion ? { presentacion: i.presentacion } : {}), ...(i.promocionId ? { promocionId: i.promocionId } : {}) })), ...(fecha ? { fechaEntrega: fecha } : {}), observaciones: obs, direccion, tipoEntrega: direccion ? 'DELIVERY' : 'RECOJO', ...(comprobante ? { comprobanteTipo: comprobante } : {}) },
+        body: { ...(elegirCliente ? { clienteId } : {}), items: items.map((i) => ({ productoId: i.productoId, cantidad: Number(i.cantidad), ...(i.presentacion ? { presentacion: i.presentacion } : {}), ...(i.promocionId ? { promocionId: i.promocionId } : {}) })), ...(fecha ? { fechaEntrega: fecha } : {}), observaciones: obs, direccion, tipoEntrega: direccion ? 'DELIVERY' : 'RECOJO', ...(comprobante ? { comprobanteTipo: comprobante } : {}), ...(turno ? { turno } : {}) },
       });
       // Con oferta y productos regulares salen dos pedidos: la oferta va aparte (sin producción, se cobra por separado).
       const oferta = r.pedidos?.find((x) => x.esOferta), regular = r.pedidos?.find((x) => !x.esOferta);
@@ -87,7 +92,7 @@ export function NuevoPedido({ inicial = [], elegirCliente, onCerrar }: {
   };
 
   return (
-    <Dialogo abierto titulo="Registrar pedido" descripcion={estimada ? `Se entrega en tu tienda el ${estimada.split('-').reverse().join('/')}.` : 'Se entrega en la tienda del cliente.'} onCerrar={() => onCerrar()}
+    <Dialogo abierto titulo="Registrar pedido" descripcion={franja && !fecha ? `Se entrega el ${franja.fecha.split('-').reverse().join('/')} en la ${franja.entrega.toLowerCase()}.` : estimada ? `Se entrega en tu tienda el ${estimada.split('-').reverse().join('/')}.` : 'Se entrega en la tienda del cliente.'} onCerrar={() => onCerrar()}
       acciones={<><Boton onClick={() => onCerrar()}>Cancelar</Boton><Boton variant="primary" disabled={!valido || guardando} onClick={() => void guardar()}>{guardando ? 'Registrando…' : `Registrar · ${money(total)}`}</Boton></>}>
       <div className="form form--2col form--dialogo">
         {elegirCliente && (
@@ -119,6 +124,11 @@ export function NuevoPedido({ inicial = [], elegirCliente, onCerrar }: {
           <Boton size="sm" icono="plus" onClick={() => setItems([...items, { productoId: productos[0]?.id ?? '', cantidad: '1', presentacion: '' }])}>Agregar producto</Boton>
         </div>
         {elegirCliente && <label className="field"><span className="field__label">Fecha de entrega (opcional)</span><input className="field__input" type="date" min={hoy()} value={fecha} onChange={(e) => setFecha(e.target.value)} /><span className="field__ayuda">Sin fecha: {estimada ? estimada.split('-').reverse().join('/') : 'según la hora de corte'}</span></label>}
+        {turnos.length > 0 && <label className="field"><span className="field__label">Entrega</span>
+          <select className="field__input" required value={turno} onChange={(e) => setTurno(e.target.value)}>
+            <option value="">Elige mañana o tarde…</option>
+            {turnos.map((t) => <option key={t.codigo} value={t.codigo}>{t.entrega} (turno {t.nombre.toLowerCase()}){!fecha ? ` · ${t.fecha.split('-').reverse().join('/')}` : ''}</option>)}</select>
+          <span className="field__ayuda">Mañana: lo produce el turno de la noche anterior · Tarde: el turno del día</span></label>}
         <SelectorDireccion direcciones={direcciones} valor={direccion} onChange={setDireccion} ayuda={elegirCliente ? 'Agrégalas en Maestros → Clientes.' : 'Agrega o quita direcciones en Mi perfil.'} />
         <label className="field"><span className="field__label">Comprobante</span>
           <select className="field__input" value={comprobante} onChange={(e) => setComprobante(e.target.value)}>

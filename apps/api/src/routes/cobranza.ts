@@ -74,6 +74,12 @@ export async function emitirRecibo(c: Cliente, d: { clienteId: string; cxcIds?: 
   return numero;
 }
 
+/** Pago adelantado vigente del pedido (cuenta del pedido aún sin venta): impide anularlo sin anular antes el pago. */
+export async function tieneAnticipo(pedidoId: string): Promise<boolean> {
+  return !!(await uno("SELECT 1 FROM core.cuenta_por_cobrar WHERE pedido_id = $1 AND venta_id IS NULL AND estado <> 'ANULADA'", [pedidoId]));
+}
+export const MSG_ANTICIPO = 'Este pedido tiene un pago adelantado: anula primero el pago (Cobranza → Estado de cuenta) y luego el pedido.';
+
 export async function detalleRecibo(numero: string) {
   const r = await uno<Record<string, string>>(`SELECT r.numero, r.monto, r.medio, r.referencia, r.creado_en::text fecha, c.nombre cliente, u.nombre vendedor,
       r.estado, r.motivo_anulacion "motivoAnulacion", r.anulado_en::text "anuladoEn",
@@ -163,12 +169,19 @@ export async function anularCobros(c: Cliente, ids: string[], usuarioId: string,
   if (!cobros.length) throw fallo(409, 'El cobro no existe o ya está anulado.');
   // Documentos en orden de id (mismo orden que el resto del sistema): sin bloqueos cruzados.
   const cxcIds = [...new Set(cobros.map((x) => x.cxc_id))].sort();
-  const docs = new Map((await c.query<{ id: string; monto: string; saldo: string; estado: string }>(
-    'SELECT id, monto, saldo, estado FROM core.cuenta_por_cobrar WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [cxcIds])).rows.map((d) => [d.id, d]));
+  const docs = new Map((await c.query<{ id: string; monto: string; saldo: string; estado: string; adelanto: boolean }>(
+    'SELECT id, monto, saldo, estado, (venta_id IS NULL AND pedido_id IS NOT NULL) adelanto FROM core.cuenta_por_cobrar WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [cxcIds])).rows.map((d) => [d.id, d]));
   for (const id of cxcIds) {
     const d = docs.get(id)!;
     if (d.estado === 'ANULADA') throw fallo(409, 'El documento de ese cobro está anulado.');
     const devuelto = cobros.filter((x) => x.cxc_id === id).reduce((s, x) => s + num(x.monto), 0);
+    // Pago adelantado (pedido aún sin despachar): se descuenta de lo pagado; no se crea deuda antes de la entrega.
+    if (d.adelanto) {
+      const resto = Number((num(d.monto) - devuelto).toFixed(4));
+      if (resto <= 0.001) await c.query("UPDATE core.cuenta_por_cobrar SET estado = 'ANULADA' WHERE id = $1", [id]);
+      else await c.query("UPDATE core.cuenta_por_cobrar SET monto = $2, saldo = 0, estado = 'PAGADA' WHERE id = $1", [id, resto.toFixed(4)]);
+      continue;
+    }
     const saldo = Math.min(num(d.monto), Number((num(d.saldo) + devuelto).toFixed(4)));
     await c.query('UPDATE core.cuenta_por_cobrar SET saldo = $2, estado = $3 WHERE id = $1',
       [id, saldo.toFixed(4), saldo >= num(d.monto) - 0.001 ? 'PENDIENTE' : 'PARCIAL']);
@@ -364,6 +377,56 @@ export async function rutasCobranza(app: FastifyInstance) {
     return { id, estado: 'RECIBIDA', diferencia: dif };
   });
 
+  /**
+   * Informe QA/UX (REQ-VEN-01): pago por adelantado (total o parcial) de un pedido confirmado y aún no despachado.
+   * No cambia su estado de entrega. Al despachar, la venta descuenta lo pagado; después del despacho se cobra como siempre.
+   */
+  app.post('/pedidos/:codigo/pagos', { preHandler: autenticar, bodyLimit: 2_000_000 }, async (req, reply) => {
+    if (!exigir(req, reply, 'cobranza.registrar')) return;
+    const { codigo } = req.params as { codigo: string };
+    const p = z.object({ pagos: z.array(LineaPago).min(1).max(5), voucher: z.string().max(1_500_000).startsWith('data:').nullable().default(null) }).safeParse(req.body);
+    if (!p.success) return reply.code(422).send(error(422, 'DATOS_INVALIDOS', p.error.issues[0]?.message ?? 'Indica el monto y la forma de pago.'));
+    const clave = req.headers['idempotency-key'] as string | undefined;
+    if (clave) {
+      const previo = await uno<{ numero: string }>('SELECT numero FROM core.recibo WHERE idempotency_key = $1 AND registrado_por = $2', [clave, req.usuario!.id]);
+      if (previo) return reply.code(201).send(await detalleRecibo(previo.numero));
+    }
+    try {
+      const comprobanteId = p.data.voucher ? await guardarImagen(p.data.voucher, req.usuario!.id, true) : null;
+      const r = await tx(async (c) => {
+        const ped = (await c.query<{ id: string; estado: string; cliente_id: string; total: string; fecha_entrega: string }>(
+          'SELECT id, estado, cliente_id, total, fecha_entrega::text FROM core.pedido WHERE codigo = $1 FOR UPDATE', [codigo])).rows[0];
+        if (!ped) throw fallo(404, 'El pedido no existe.');
+        if (ped.estado === 'DESPACHADO') throw fallo(409, 'El pedido ya se despachó: cóbralo al entregarlo o en Cobranza.');
+        if (!['CONFIRMADO', 'EN_PRODUCCION', 'LISTO'].includes(ped.estado)) throw fallo(409, 'Solo se cobra por adelantado un pedido confirmado que aún no se entrega.');
+        const previo = (await c.query<{ id: string; monto: string }>("SELECT id, monto FROM core.cuenta_por_cobrar WHERE pedido_id = $1 AND venta_id IS NULL AND estado <> 'ANULADA' FOR UPDATE", [ped.id])).rows[0];
+        const total = num(ped.total), pagado = previo ? num(previo.monto) : 0;
+        const falta = Number((total - pagado).toFixed(2));
+        const monto = Number(p.data.pagos.reduce((s, x) => s + x.monto, 0).toFixed(2));
+        if (falta <= 0.009) throw fallo(409, 'El pedido ya está pagado.');
+        if (monto > falta + 0.001) throw fallo(422, `El pedido solo debe S/ ${falta.toFixed(2)}.`);
+        // La cuenta del pedido se abre con lo que falta para emitir el recibo como cualquier cobro…
+        const id = previo
+          ? (await c.query<{ id: string }>("UPDATE core.cuenta_por_cobrar SET monto = $2, saldo = $3, estado = 'PARCIAL' WHERE id = $1 RETURNING id", [previo.id, total.toFixed(4), falta.toFixed(4)])).rows[0].id
+          : (await c.query<{ id: string }>("INSERT INTO core.cuenta_por_cobrar (cliente_id, pedido_id, monto, saldo, vence_en, estado) VALUES ($1,$2,$3,$3,$4::date,'PENDIENTE') RETURNING id",
+              [ped.cliente_id, ped.id, total.toFixed(4), ped.fecha_entrega])).rows[0].id;
+        const numero = await emitirRecibo(c, { clienteId: ped.cliente_id, cxcIds: [id], pagos: p.data.pagos, usuarioId: req.usuario!.id, clave, comprobanteId });
+        // …y queda solo con lo pagado y saldo 0: antes del despacho el cliente no debe nada.
+        await c.query("UPDATE core.cuenta_por_cobrar SET monto = monto - saldo, saldo = 0, estado = 'PAGADA' WHERE id = $1", [id]);
+        return { numero, pagado: Number((pagado + monto).toFixed(2)), total };
+      });
+      const det = await detalleRecibo(r.numero);
+      await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: 'PAGO_ADELANTADO', entidad: 'pedido', entidadId: codigo,
+        detalle: { recibo: r.numero, pagos: p.data.pagos.map((x) => ({ medio: x.medio, monto: x.monto })), pagado: r.pagado, total: r.total }, ip: req.ip });
+      void emitirEvento('cobro.registrado', det);
+      return reply.code(201).send({ ...det, pedido: codigo, pagado: r.pagado, total: r.total, falta: Number((r.total - r.pagado).toFixed(2)) });
+    } catch (e) {
+      const err = e as Error & { status?: number };
+      if (!err.status) throw e;
+      return reply.code(err.status).send(error(err.status, 'PAGO_INVALIDO', err.message));
+    }
+  });
+
   app.get('/cobranza/recibos/:numero', { preHandler: autenticar }, async (req, reply) => {
     if (!exigir(req, reply, 'cobranza.ver')) return;
     const { numero } = req.params as { numero: string };
@@ -466,9 +529,9 @@ export async function rutasCobranza(app: FastifyInstance) {
     const cli = await uno<Record<string, string>>('SELECT nombre, doc_tipo, doc_numero, condicion_pago, limite_credito, dias_credito FROM core.cliente WHERE id = $1', [clienteId]);
     if (!cli) return reply.code(404).send(error(404, 'NO_ENCONTRADO', 'El cliente no existe.'));
     const documentos = await q<Record<string, string>>(`
-      SELECT coalesce(v.serie || '-' || lpad(v.correlativo::text, 8, '0'), v.codigo, 'Documento') documento, (x.creado_en AT TIME ZONE 'America/Lima')::date::text fecha,
+      SELECT coalesce(v.serie || '-' || lpad(v.correlativo::text, 8, '0'), v.codigo, 'Pago adelantado ' || pd.codigo, 'Documento') documento, (x.creado_en AT TIME ZONE 'America/Lima')::date::text fecha,
              x.vence_en::text vence, x.monto, x.monto - x.saldo pagado, x.saldo, x.estado, CASE WHEN x.saldo > 0 THEN greatest(current_date - x.vence_en, 0) ELSE 0 END dias_vencido
-      FROM core.cuenta_por_cobrar x LEFT JOIN core.venta v ON v.id = x.venta_id
+      FROM core.cuenta_por_cobrar x LEFT JOIN core.venta v ON v.id = x.venta_id LEFT JOIN core.pedido pd ON pd.id = x.pedido_id
       WHERE x.cliente_id = $1 AND x.estado <> 'ANULADA' ORDER BY x.creado_en DESC LIMIT 300`, [clienteId]);
     const pagos = await q<Record<string, string>>(`
       SELECT b.id, b.estado, b.motivo_anulacion "motivoAnulacion", coalesce(r.numero, '—') recibo, (b.creado_en AT TIME ZONE 'America/Lima')::date::text fecha, b.medio, b.referencia, b.monto,

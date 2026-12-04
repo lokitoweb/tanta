@@ -17,6 +17,7 @@ const codigo = z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{1,19}$
 // Los catálogos de antes empiezan con letra (lo exige su CHECK); los nuevos aceptan códigos numéricos (1001, 2001…).
 const conLetra = z.string().regex(/^[A-Z]/, 'En este catálogo el código empieza con una letra');
 const nombre = z.string().trim().min(2).max(60);
+const hora = z.string().trim().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/, 'Hora en formato 24 h, p. ej. 20:00').nullable().default(null).transform((v) => v || null);
 const base = { nombre, activo: z.boolean().default(true), orden: z.number().int().min(0).max(999).default(0) };
 
 const ESQUEMAS = {
@@ -92,11 +93,13 @@ const ESQUEMAS = {
     enUso: 'SELECT 1 FROM core.movimiento_caja WHERE cuenta = $1 UNION ALL SELECT 1 FROM core.medio_pago WHERE cuenta_caja = $1 LIMIT 1',
   },
   // Turnos de la hoja de producción (mañana, noche…): se elige al cerrar los pedidos y da el reporte por turno.
+  // Informe QA/UX: franja de entrega que elige el cliente, horario del turno y desde qué hora se avisa a los clientes para pedir.
   'turnos-produccion': {
     tabla: 'core.turno_produccion',
-    campos: z.object(base),
-    columnas: { nombre: 'nombre', activo: 'activo', orden: 'orden' },
-    enUso: 'SELECT 1 FROM core.hoja_produccion WHERE turno = $1 LIMIT 1',
+    campos: z.object({ ...base, entrega: z.string().trim().max(30).nullable().default(null).transform((v) => v || null), diaAnterior: z.boolean().default(false),
+      horaInicio: hora, horaFin: hora, avisoDesde: hora }),
+    columnas: { nombre: 'nombre', activo: 'activo', orden: 'orden', entrega: 'entrega', diaAnterior: 'dia_anterior', horaInicio: 'hora_inicio', horaFin: 'hora_fin', avisoDesde: 'aviso_desde' },
+    enUso: 'SELECT 1 FROM core.hoja_produccion WHERE turno = $1 UNION ALL SELECT 1 FROM core.pedido WHERE turno = $1 LIMIT 1',
   },
   // Motivos con que el cliente registra un reclamo desde la app.
   'tipos-reclamo': {

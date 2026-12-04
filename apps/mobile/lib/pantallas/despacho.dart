@@ -123,6 +123,8 @@ class _DespachoState extends State<Despacho> {
               if (p['esStock'] == true) const Insignia('Stock', tono: Tono.ok),
             ]),
             if ('${p['direccion'] ?? ''}'.isNotEmpty) Text('${p['direccion']}', style: const TextStyle(fontSize: 12, color: TantaColors.textMuted)),
+            Text('Entrega ${'${p['fecha']}'.split('-').reversed.join('/')}${p['turnoEntrega'] == null ? '' : ' en la ${'${p['turnoEntrega']}'.toLowerCase()}'}',
+                style: const TextStyle(fontSize: 12, color: TantaColors.textMuted)),
             const SizedBox(height: 4),
             Text((p['items'] as List).cast<Map<String, dynamic>>().map((i) => '${_c(i['cantidad'])} · ${i['producto']}').join('\n'), style: const TextStyle(fontSize: 12.5)),
             if (gestiona) ...[

@@ -211,6 +211,29 @@ class _PedidosState extends State<Pedidos> {
     }
   }
 
+  /// Pago adelantado (Confirmado a Listo): el estado no cambia; al despachar solo se debe lo que falte.
+  Future<void> _cobrarAdelanto(Map<String, dynamic> p) async {
+    final debe = _n(p['total']) - _n(p['pagado']);
+    final cobro = await mostrarHojaCobro(context, cliente: '${p['cliente']}', detalle: '${p['codigo']} · pago adelantado', debe: debe);
+    if (cobro == null || cobro.pagos.isEmpty || !mounted) return;
+    setState(() => _ocupado = '${p['codigo']}');
+    try {
+      final r = await Api.instancia.pagarPedido('${p['codigo']}', cobro.pagos, voucher: cobro.voucher);
+      await _cargar();
+      final falta = _n(r['falta']);
+      _aviso('${p['codigo']} · cobrado ${dinero(cobro.monto)}${falta > 0.009 ? ' · falta ${dinero(falta)}' : ' · Pagado'}', color: TantaColors.stateOk,
+          accion: SnackBarAction(label: 'Recibo PDF', textColor: Colors.white, onPressed: () => compartirComprobante(
+            titulo: 'Recibo de cobro', numero: '${r['numero']}', cliente: '${p['cliente']}',
+            lineas: lineasRecibo(cobro.pagos, falta), total: dinero(cobro.monto), vendedor: Api.instancia.nombre)));
+    } on ApiException catch (e) {
+      _aviso(e.mensaje, color: TantaColors.stateDanger);
+    } catch (_) {
+      _aviso('Sin conexión: el cobro necesita internet');
+    } finally {
+      if (mounted) setState(() => _ocupado = null);
+    }
+  }
+
   /// Sin señal en la calle: la entrega (con su cobro) se guarda y se envía sola; el servidor no la repite.
   Future<void> _entregaSinRed(Map<String, dynamic> p, Cobro cobro, String resumen) async {
     await ColaOffline.instancia.encolar('entrega', {'codigo': '${p['codigo']}', 'pagos': cobro.pagos, 'observaciones': cobro.nota, 'voucher': cobro.pagos.isEmpty ? null : cobro.voucher, 'pagaEl': cobro.pagaEl},
@@ -310,7 +333,8 @@ class _PedidosState extends State<Pedidos> {
         ]),
         Text('${p['cliente']}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
         const SizedBox(height: 6),
-        Text('Entrega ${fechaCorta('${p['fecha_entrega']}')}${'${p['hora_entrega'] ?? ''}'.isEmpty ? '' : ' · ${p['hora_entrega']}'} · '
+        Text('Entrega ${fechaCorta('${p['fecha_entrega']}')}${'${p['hora_entrega'] ?? ''}'.isEmpty ? '' : ' · ${p['hora_entrega']}'}'
+            '${p['turnoEntrega'] == null ? '' : ' en la ${'${p['turnoEntrega']}'.toLowerCase()} (turno ${'${p['turnoNombre']}'.toLowerCase()})'} · '
             '${p['tipoEntrega'] == 'DELIVERY' ? 'entrega en ${p['direccion']}' : 'recojo en tienda'}${p['vehiculo'] == null ? '' : ' · móvil ${p['vehiculo']}'}', style: const TextStyle(color: TantaColors.textMuted)),
         if ('${p['observaciones'] ?? ''}'.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Nota del cliente: ${p['observaciones']}')),
         if (obs.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6),
@@ -338,6 +362,11 @@ class _PedidosState extends State<Pedidos> {
             child: Text('Pasa a Listo al grabar la producción en la Hoja de producción.', style: TextStyle(fontSize: 12.5, color: TantaColors.textMuted))),
         if (p['factura'] is Map) Padding(padding: const EdgeInsets.only(top: 8), child: OutlinedButton.icon(
             icon: const Icon(Icons.picture_as_pdf_outlined), label: Text('Factura SUNAT ${(p['factura'] as Map)['numero']}'), onPressed: () => _factura(p))),
+        if (porCobrar == null && _n(p['pagado']) > 0.009) Padding(padding: const EdgeInsets.only(top: 4), child: Row(children: [
+          const Expanded(child: Text('Pagado por adelantado', style: TextStyle(color: TantaColors.textMuted))),
+          Text(_n(p['pagado']) >= _n(p['total']) - 0.009 ? 'Pagado' : '${dinero(_n(p['pagado']))} · falta ${dinero(_n(p['total']) - _n(p['pagado']))}',
+              style: const TextStyle(fontWeight: FontWeight.w600, color: TantaColors.stateOk)),
+        ])),
         if (porCobrar != null) Padding(padding: const EdgeInsets.only(top: 4), child: Row(children: [
           const Expanded(child: Text('Por cobrar', style: TextStyle(color: TantaColors.textMuted))),
           Text(porCobrar > 0.009 ? dinero(porCobrar) : 'Pagado', style: TextStyle(fontWeight: FontWeight.w600,
@@ -350,6 +379,8 @@ class _PedidosState extends State<Pedidos> {
           if ((estado == 'CONFIRMADO' || estado == 'EN_PRODUCCION') && _alcanzaStock(p)) accion(ctx, 'Completar con stock', () => _cambiar(p, 'LISTO')),
           if (estado == 'LISTO' && vende) accion(ctx, 'Despachar', () => _despachar(p), principal: true),
           if (estado == 'DESPACHADO' && Api.instancia.puede('cobranza.registrar')) accion(ctx, 'Entregar y cobrar', () => _entregar(p), principal: true),
+          if (['CONFIRMADO', 'EN_PRODUCCION', 'LISTO'].contains(estado) && Api.instancia.puede('cobranza.registrar') && _n(p['pagado']) < _n(p['total']) - 0.009)
+            accion(ctx, 'Cobrar', () => _cobrarAdelanto(p)),
           if (estado == 'REGISTRADO' || estado == 'CONFIRMADO') accion(ctx, 'Corregir pedido', () => _corregir(p)),
           if (estado == 'REGISTRADO' || estado == 'CONFIRMADO') accion(ctx, 'Observar', () => _observar(p)),
           if (estado == 'REGISTRADO') accion(ctx, 'Rechazar', () async {
@@ -476,6 +507,7 @@ class _PedidosState extends State<Pedidos> {
             ]),
             const SizedBox(height: 2),
             Text('${p['codigo']} · entrega ${fechaCorta('${p['fecha_entrega']}')}${'${p['hora_entrega'] ?? ''}'.isEmpty ? '' : ' ${p['hora_entrega']}'}'
+                '${p['turnoEntrega'] == null ? '' : ' · ${'${p['turnoEntrega']}'.toLowerCase()}'}'
                 '${p['tipoEntrega'] == 'DELIVERY' ? ' · delivery' : ''}', style: const TextStyle(fontSize: 12, color: TantaColors.textMuted)),
             if (items.isNotEmpty)
               Text('${items.take(2).map((i) => '${_cantidad(i)} ${i['producto']}').join(', ')}${items.length > 2 ? ' +${items.length - 2}' : ''}',
@@ -485,6 +517,7 @@ class _PedidosState extends State<Pedidos> {
               Text(dinero(_n(p['total'])), style: estiloDisplay.copyWith(fontSize: 16)),
               const Spacer(),
               if (observado) const Insignia('Observado', tono: Tono.warn),
+              if (estado != 'ENTREGADO' && _n(p['pagado']) >= _n(p['total']) - 0.009 && _n(p['total']) > 0) const Insignia('Pagado', tono: Tono.ok),
               if (estado == 'ENTREGADO' && porCobrar > 0.009) Insignia('Por cobrar ${dinero(porCobrar)}', tono: Tono.danger),
               const Icon(Icons.chevron_right, color: TantaColors.textMuted),
             ]),

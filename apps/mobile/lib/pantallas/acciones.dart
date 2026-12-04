@@ -1094,7 +1094,10 @@ class _MisPedidosState extends State<MisPedidos> {
     try { historial = await Api.instancia.historialPedido('${p['codigo']}'); } catch (_) {}
     if (!mounted) return;
     final items = ((p['items'] as List?) ?? const []).cast<Map<String, dynamic>>();
-    final cancelable = p['estado'] == 'REGISTRADO' || p['estado'] == 'CONFIRMADO';
+    final pagado = ((p['pagado'] as num?) ?? 0).toDouble();
+    final total = ((p['total'] as num?) ?? 0).toDouble();
+    // Con un pago vigente el pedido no se cancela desde la app (el servidor tampoco lo permite).
+    final cancelable = (p['estado'] == 'REGISTRADO' || p['estado'] == 'CONFIRMADO') && pagado < 0.01;
     final pasos = p['estado'] == 'CANCELADO' || p['estado'] == 'RECHAZADO'
         ? ['REGISTRADO', p['estado'] as String]
         : ['REGISTRADO', 'CONFIRMADO', 'EN_PRODUCCION', 'LISTO', 'DESPACHADO', 'ENTREGADO'];
@@ -1127,6 +1130,10 @@ class _MisPedidosState extends State<MisPedidos> {
             trailing: Text(dinero(((i['precio'] as num?) ?? 0).toDouble() * ((i['cantidad'] as num?) ?? 0).toDouble()))),
         ListTile(dense: true, contentPadding: EdgeInsets.zero, title: const Text('Total', style: TextStyle(fontWeight: FontWeight.w700)),
             trailing: Text(dinero(((p['total'] as num?) ?? 0).toDouble()), style: const TextStyle(fontWeight: FontWeight.w700))),
+        // Informe QA/UX: lo pagado (por adelantado o después) se ve como «Pagado».
+        if (pagado > 0.009) ListTile(dense: true, contentPadding: EdgeInsets.zero, title: const Text('Pagado'),
+            trailing: Text(pagado >= total - 0.009 ? 'Pagado' : '${dinero(pagado)} · falta ${dinero(total - pagado)}',
+                style: const TextStyle(fontWeight: FontWeight.w600, color: TantaColors.stateOk))),
         // Factura de SUNAT que subió la oficina: el cliente la descarga sin pedirla.
         if (p['factura'] is Map) Padding(
           padding: const EdgeInsets.only(top: 4),
@@ -1153,11 +1160,6 @@ class _MisPedidosState extends State<MisPedidos> {
             onPressed: () => _descargar(p),
           ),
         ),
-        if (Api.instancia.puede('reclamos.crear')) Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: TextButton.icon(icon: const Icon(Icons.support_agent_outlined), label: const Text('¿Algo salió mal? Hacer un reclamo'),
-              onPressed: () { Navigator.pop(ctx); Navigator.push(context, MaterialPageRoute(builder: (_) => Reclamos(pedido: '${p['codigo']}'))); }),
-        ),
         const SizedBox(height: 12),
         Row(children: [
           if (cancelable) Expanded(child: OutlinedButton.icon(
@@ -1170,6 +1172,12 @@ class _MisPedidosState extends State<MisPedidos> {
             Navigator.push(context, MaterialPageRoute(builder: (_) => CarritoPantalla(productos: widget.productos)));
           })),
         ]),
+        // Al final del seguimiento: reclamo sobre este pedido (también en Perfil → Mis reclamos).
+        if (Api.instancia.puede('reclamos.crear')) Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: OutlinedButton.icon(icon: const Icon(Icons.support_agent_outlined), label: const Text('Reclamo sobre este pedido'),
+              onPressed: () { Navigator.pop(ctx); Navigator.push(context, MaterialPageRoute(builder: (_) => Reclamos(pedido: '${p['codigo']}'))); }),
+        ),
       ]),
     ));
     _cargar();
@@ -1200,7 +1208,8 @@ class _MisPedidosState extends State<MisPedidos> {
               return ListTile(
                 title: Text('${p['codigo']} · ${dinero(((p['total'] as num?) ?? 0).toDouble())}'),
                 subtitle: Text('${etiquetaPedido[p['estado']] ?? p['estado']} · entrega ${p['fecha_entrega']}${p['tipoEntrega'] == 'DELIVERY' ? ' · delivery' : ''}'
-                    '${'${p['observacion'] ?? ''}'.isNotEmpty && (p['estado'] == 'REGISTRADO' || p['estado'] == 'CONFIRMADO') ? ' · ⚠ revisa la observación' : ''}'),
+                    '${'${p['observacion'] ?? ''}'.isNotEmpty && (p['estado'] == 'REGISTRADO' || p['estado'] == 'CONFIRMADO') ? ' · ⚠ revisa la observación' : ''}'
+                    '${((p['pagado'] as num?) ?? 0) > 0 && ((p['pagado'] as num?) ?? 0) >= ((p['total'] as num?) ?? 0) - 0.009 ? ' · Pagado' : ''}'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => _detalle(p),
               );
@@ -1212,10 +1221,11 @@ class _MisPedidosState extends State<MisPedidos> {
   Widget build(BuildContext context) {
     final l = (_lista ?? const []).cast<Map<String, dynamic>>();
     bool en(Map p, List<String> e) => e.contains(p['estado']);
+    // Informe QA/UX (REQ-CLI-02): solo «En curso» y «Entregados», a partes iguales.
     return DefaultTabController(
-      length: 3,
+      length: 2,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Mis pedidos'), bottom: const TabBar(tabs: [Tab(text: 'En curso'), Tab(text: 'Entregados'), Tab(text: 'Cancelados')])),
+        appBar: AppBar(title: const Text('Mis pedidos'), bottom: const TabBar(tabs: [Tab(text: 'En curso'), Tab(text: 'Entregados')])),
         // Un error ya no se muestra como "sin pedidos": se ofrece reintentar.
         body: _error != null
             ? RefreshIndicator(onRefresh: _cargar, child: ListView(children: [ErrorReintentar(mensaje: _error!, onReintentar: _cargar)]))
@@ -1224,7 +1234,6 @@ class _MisPedidosState extends State<MisPedidos> {
             : TabBarView(children: [
                 _lista_(l.where((p) => en(p, ['REGISTRADO', 'CONFIRMADO', 'EN_PRODUCCION', 'LISTO', 'DESPACHADO'])).toList(), 'No tienes pedidos en curso'),
                 _lista_(l.where((p) => en(p, ['ENTREGADO'])).toList(), 'Aún no tienes pedidos entregados'),
-                _lista_(l.where((p) => en(p, ['CANCELADO', 'RECHAZADO'])).toList(), 'Sin pedidos cancelados'),
               ]),
       ),
     );

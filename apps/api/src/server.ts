@@ -21,7 +21,7 @@ import { rutasCompras } from './routes/compras.js';
 import { rutasPagos, rutasPagosCostos, despacharAvisosPago } from './routes/pagos.js';
 import { rutasCajaGrande } from './routes/cajaGrande.js';
 import { rutasCatalogos } from './routes/catalogos.js';
-import { rutasFlujo } from './routes/flujo.js';
+import { rutasFlujo, despacharAvisosTurno } from './routes/flujo.js';
 import { rutasReclamos } from './routes/reclamos.js';
 import { protegerCartera } from './cartera.js';
 
@@ -173,6 +173,7 @@ try {
     despacharAlertasVencimiento().catch((e) => app.log.error(e, 'alertas de vencimiento'));
     despacharAvisosPago().catch((e) => app.log.error(e, 'avisos de pago'));
     despacharAlertasCobranza().catch((e) => app.log.error(e, 'alertas de cobranza'));
+    despacharAvisosTurno().catch((e) => app.log.error(e, 'aviso de turno'));
   }, 15_000).unref();
   // COS-09: el motor crea el período del mes en curso y actualiza tarifas aunque nadie edite nada (cambio de mes).
   const motor = () => pool.query('SELECT core.recalcular_costos()').then(() => invalidar('cat:')).catch((e) => app.log.error(e, 'motor de costos'));

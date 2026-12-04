@@ -54,6 +54,8 @@ export async function rutasDespacho(app: FastifyInstance) {
     if (!exigir(req, reply, 'despacho.ver')) return;
     const pedidos = await q<Record<string, unknown>>(`
       SELECT p.id, p.codigo, p.cliente, p.estado, p.total, p.direccion, p.fecha_entrega::text fecha, p.observaciones, ve.placa vehiculo, p.es_oferta "esStock",
+             -- Informe QA/UX: franja de entrega (mañana, tarde) del turno que produjo el pedido.
+             (SELECT t.entrega FROM core.turno_produccion t WHERE t.codigo = p.turno) "turnoEntrega",
              coalesce((SELECT json_agg(json_build_object('productoId', d.producto_id, 'producto', d.producto, 'cantidad', d.cantidad, 'presentacion', d.presentacion_codigo,
                'cantidadPresentacion', d.cantidad_presentacion) ORDER BY d.id) FROM core.pedido_detalle d WHERE d.pedido_id = p.id), '[]') items,
              coalesce((SELECT json_agg(json_build_object('insumo', e.insumo, 'cantidad', e.cantidad) ORDER BY e.id) FROM core.pedido_empaque e WHERE e.pedido_id = p.id), '[]') empaques

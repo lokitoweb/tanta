@@ -20,7 +20,7 @@ interface Item { productoId: string; producto: string; cantidad: number; precio:
 /** «2 Paquete x 6 (12 unid)» o «5 unid». */
 const cantidadTxt = (i: Item) => (i.presentacion && i.cantidadPresentacion ? `${i.cantidadPresentacion} × ${i.presentacion.toLowerCase()} (${i.cantidad} unid)` : String(i.cantidad));
 interface Pedido { id: string; codigo: string; clienteId: string; cliente: string; vendedor: string; estado: string; total: number; fecha_entrega: string; hora_entrega: string; observaciones: string; venta: string | null; items: Item[];
-  tipoEntrega?: string; direccion?: string; motivo?: string | null; entregaObs?: string | null; observacion?: string | null; porCobrar?: number | null;
+  tipoEntrega?: string; direccion?: string; motivo?: string | null; entregaObs?: string | null; observacion?: string | null; porCobrar?: number | null; pagado?: number; turno?: string | null; turnoEntrega?: string | null; turnoNombre?: string | null;
   /** Al entregar: días propuestos y máximo para la fecha en que el cliente paga lo que queda (Parámetros). */
   plazoPago?: { propuesto: number; maximo: number } | null;
   comprobanteTipo?: string; comprobante?: { nombre: string; numero: string } | null;
@@ -38,6 +38,8 @@ const ESTADOS: Record<string, { label: string; tono: 'info' | 'warn' | 'ok' | 'd
 // únicamente si el almacén ya tiene el pan libre (sin lo apartado ni lo vencido): por ejemplo, si a la hoja le faltó producción.
 // WEB-01 (informe 03): un pedido «Por confirmar» se confirma solo desde la app; la web lo consulta.
 const COMPLETABLE = ['CONFIRMADO', 'EN_PRODUCCION'];
+/** Estados en que se acepta el pago adelantado (de Confirmado a antes del despacho). */
+const COBRABLE = ['CONFIRMADO', 'EN_PRODUCCION', 'LISTO'];
 interface Aprobacion { id: string; porcentaje: number; estado: string; vigente: boolean }
 
 /** Pedidos: registro, avance por estados y despacho con venta vinculada (trazabilidad pedido → venta). */
@@ -115,6 +117,17 @@ export function Pedidos() {
   });
   const enDias = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
   const debeEntrega = (p: Pedido) => p.porCobrar ?? p.total;
+  // Informe QA/UX (REQ-VEN-01): pago adelantado de Confirmado a Listo; el estado no cambia y al despachar solo se debe lo que falte.
+  const [adelanto, setAdelanto] = useState<{ lineas: LineaPago[]; voucher: string | null } | null>(null);
+  const falta = (p: Pedido) => Math.max(0, Math.round((p.total - (p.pagado ?? 0)) * 100) / 100);
+  const pagadoTodo = (p: Pedido) => p.total > 0 && (p.pagado ?? 0) >= p.total - 0.009;
+  const revisionAdelanto = sel && adelanto ? revisar(adelanto.lineas, falta(sel)) : null;
+  const cobrarAdelanto = (p: Pedido) => accion(async () => {
+    const pagos = adelanto ? aPagos(adelanto.lineas) : [];
+    const r = await api<{ numero: string; falta: number }>(`/pedidos/${p.codigo}/pagos`, { method: 'POST', body: { pagos, voucher: adelanto?.voucher ?? null } });
+    setAdelanto(null);
+    return `${p.codigo} · recibo ${r.numero} · ${r.falta > 0.009 ? `falta ${money(r.falta)}` : 'Pagado'}`;
+  });
   const revisionEntrega = sel && entrega ? revisar(entrega.lineas, debeEntrega(sel)) : null;
   const entregar = (p: Pedido, conPago: boolean) => accion(async () => {
     const pagos = conPago && entrega ? aPagos(entrega.lineas) : [];
@@ -187,17 +200,18 @@ export function Pedidos() {
               onChange={(e) => setMarcados((m) => { const n = new Set(m); for (const p of pagPedidos.visibles) if (CANCELABLES.includes(p.estado)) { if (e.target.checked) n.add(p.codigo); else n.delete(p.codigo); } return n; })} /></th>}
               <th>Pedido</th><th>Cliente</th><th>Productos</th><th>Entrega</th><th className="t-right">Total</th><th className="t-right">Estado</th></tr></thead>
             <tbody>{pagPedidos.visibles.map((p) => (
-              <tr key={p.id} className={`is-clickable${marcados.has(p.codigo) ? ' is-selected' : ''}`} onClick={() => { setPago({ descuento: '0' }); setMotivo(null); setEntrega(null); setSel(p); }}>
+              <tr key={p.id} className={`is-clickable${marcados.has(p.codigo) ? ' is-selected' : ''}`} onClick={() => { setPago({ descuento: '0' }); setMotivo(null); setEntrega(null); setAdelanto(null); setSel(p); }}>
                 {gestiona && <td className="col-check" onClick={(e) => e.stopPropagation()}>
                   {CANCELABLES.includes(p.estado) && <input type="checkbox" aria-label={`Seleccionar ${p.codigo}`} checked={marcados.has(p.codigo)} onChange={() => marcar(p.codigo)} />}</td>}
                 <td><strong className="mono">{p.codigo}</strong>{p.esOferta && <> <Insignia tono="ok">Stock</Insignia></>}{p.factura && <> <Insignia tono="info">Factura</Insignia></>}{p.venta && <div className="t-muted mono">{p.venta}</div>}</td>
                 <td>{p.cliente}</td>
                 <td className="t-muted">{p.items.slice(0, 2).map((i) => `${num(i.cantidad)} ${i.producto}`).join(', ')}{p.items.length > 2 ? ` +${p.items.length - 2}` : ''}</td>
-                <td>{p.fecha_entrega}{p.hora_entrega ? ` · ${p.hora_entrega}` : ''}</td>
+                <td>{p.fecha_entrega}{p.hora_entrega ? ` · ${p.hora_entrega}` : ''}{p.turnoEntrega && <div className="t-muted">{p.turnoEntrega} · turno {p.turnoNombre?.toLowerCase()}</div>}</td>
                 <td className="t-right"><strong>{money(p.total)}</strong></td>
                 <td className="t-right"><Insignia tono={ESTADOS[p.estado]?.tono ?? 'neutral'} punto>{ESTADOS[p.estado]?.label ?? p.estado}</Insignia>
                   {p.observacion && ['REGISTRADO', 'CONFIRMADO'].includes(p.estado) && <div><Insignia tono="warn">Observado</Insignia></div>}
-                  {p.estado === 'ENTREGADO' && (p.porCobrar ?? 0) > 0.009 && <div className="t-neg">por cobrar {money(p.porCobrar!)}</div>}</td>
+                  {p.estado === 'ENTREGADO' && (p.porCobrar ?? 0) > 0.009 && <div className="t-neg">por cobrar {money(p.porCobrar!)}</div>}
+                  {p.estado !== 'ENTREGADO' && pagadoTodo(p) && <div><Insignia tono="ok">Pagado</Insignia></div>}</td>
               </tr>))}</tbody>
           </table></div>
         )}
@@ -208,8 +222,8 @@ export function Pedidos() {
       {ventaStock && <VentaStock onCerrar={(c) => { setVentaStock(false); if (c) { setAviso({ tono: 'ok', texto: `Venta de stock ${c} registrada: el pan quedó apartado y el pedido está listo para despacho` }); void Promise.all([cargar(), refrescarDatos()]); } }} />}
       {nuevo && <NuevoPedido elegirCliente={puede('pedidos.gestionar')} onCerrar={(c) => { setNuevo(false); if (c) { setAviso({ tono: 'ok', texto: `Pedido ${c} registrado` }); void cargar(); } }} />}
 
-      <Dialogo abierto={sel !== null} titulo={`Pedido ${sel?.codigo ?? ''}`} descripcion={sel ? `${sel.cliente} · entrega ${sel.fecha_entrega}${sel.hora_entrega ? ' ' + sel.hora_entrega : ''} · ${ESTADOS[sel.estado]?.label}` : ''}
-        onCerrar={() => { setSel(null); setCorregir(null); }}
+      <Dialogo abierto={sel !== null} titulo={`Pedido ${sel?.codigo ?? ''}`} descripcion={sel ? `${sel.cliente} · entrega ${sel.fecha_entrega}${sel.hora_entrega ? ' ' + sel.hora_entrega : ''}${sel.turnoEntrega ? ` en la ${sel.turnoEntrega.toLowerCase()} (turno ${sel.turnoNombre?.toLowerCase()})` : ''} · ${ESTADOS[sel.estado]?.label}` : ''}
+        onCerrar={() => { setSel(null); setCorregir(null); setAdelanto(null); }}
         acciones={sel && gestiona ? <>
           {['REGISTRADO', 'CONFIRMADO'].includes(sel.estado) && !corregir && <Boton onClick={() => setCorregir(sel.items.map((i) => ({ productoId: i.productoId, cantidad: String(i.presentacion && i.cantidadPresentacion ? i.cantidadPresentacion : i.cantidad), presentacion: i.presentacion, promocionId: i.promocionId,
             producto: i.presentacion ? `${i.producto} · ${i.presentacion.toLowerCase()}` : i.promocionId ? `${i.producto} · promoción` : i.producto })))} disabled={ocupado}>Corregir</Boton>}
@@ -224,6 +238,8 @@ export function Pedidos() {
             {puede('cobranza.registrar') && <Boton variant="primary" onClick={() => void entregar(sel, true)} disabled={ocupado || !!revisionEntrega?.problema}>Entregar y cobrar {money(revisionEntrega?.suma ?? 0)}</Boton>}
           </>}
           {sel.estado === 'LISTO' && puede('ventas.registrar') && sel.items.length > 0 && <Boton variant="primary" onClick={() => void despachar(sel)} disabled={ocupado}>Despachar</Boton>}
+          {COBRABLE.includes(sel.estado) && puede('cobranza.registrar') && !pagadoTodo(sel) && !adelanto && <Boton onClick={() => setAdelanto({ lineas: [lineaNueva(falta(sel))], voucher: null })} disabled={ocupado}>Cobrar</Boton>}
+          {adelanto && <Boton variant="primary" onClick={() => void cobrarAdelanto(sel)} disabled={ocupado || !!revisionAdelanto?.problema || !(revisionAdelanto?.suma)}>Cobrar {money(revisionAdelanto?.suma ?? 0)}</Boton>}
         </> : <Boton onClick={() => setSel(null)}>Cerrar</Boton>}>
         {sel && (
           <>
@@ -237,7 +253,7 @@ export function Pedidos() {
                 {corregir.length > 1 && <button type="button" className="pago-linea__quitar" aria-label={`Quitar ${i.producto}`} onClick={() => setCorregir(corregir.filter((_, j) => j !== k))}>×</button>}
               </div>)}
             </div>}
-            <p className="dialogo__nota">{sel.tipoEntrega === 'DELIVERY' ? `Entrega en: ${sel.direccion}` : 'Recojo en tienda'}{(sel as Pedido & { vehiculo?: string | null }).vehiculo ? ` · móvil ${(sel as Pedido & { vehiculo?: string | null }).vehiculo}` : ''}{sel.porCobrar != null ? ` · por cobrar ${money(sel.porCobrar)}` : ' · se cobra al entregar'}</p>
+            <p className="dialogo__nota">{sel.tipoEntrega === 'DELIVERY' ? `Entrega en: ${sel.direccion}` : 'Recojo en tienda'}{(sel as Pedido & { vehiculo?: string | null }).vehiculo ? ` · móvil ${(sel as Pedido & { vehiculo?: string | null }).vehiculo}` : ''}{sel.porCobrar != null ? ` · por cobrar ${money(sel.porCobrar)}` : pagadoTodo(sel) ? ' · Pagado' : (sel.pagado ?? 0) > 0.009 ? ` · pagado ${money(sel.pagado!)}, falta ${money(falta(sel))}` : ' · se cobra al entregar'}</p>
             <p className="dialogo__nota">Comprobante: {sel.comprobante ? `${sel.comprobante.nombre} ${sel.comprobante.numero}` : `${nombreComprobante(sel.comprobanteTipo)} (se emite al despachar)`}</p>
             {sel.estado === 'REGISTRADO' && <p className="dialogo__nota t-warn">Este pedido se confirma desde la app Tanta.</p>}
             {sel.esOferta && <p className="dialogo__nota">Venta de stock: pan ya producido y apartado; no pasa por producción.</p>}
@@ -267,6 +283,13 @@ export function Pedidos() {
                   <input className="field__input" type="number" min="0" max="90" step="0.5" value={pago.descuento} onChange={(e) => setPago({ ...pago, descuento: e.target.value })} />
                   {aprobacion ? <span className="field__ayuda">Aprobado por el Gerente hasta {Math.round(aprobacion.porcentaje * 100)} %</span>
                     : Number(pago.descuento) > 0 && <button type="button" className="enlace" disabled={ocupado} onClick={() => void pedirAprobacion(sel)}>Pedir aprobación si supera el máximo</button>}</label>
+              </div>
+            )}
+            {adelanto && COBRABLE.includes(sel.estado) && (
+              <div className="form form--2col form--dialogo">
+                <p className="dialogo__nota field--ancho">Pago adelantado: falta {money(falta(sel))}. El pedido sigue su curso; al despachar solo queda por cobrar lo que falte.</p>
+                <ComprobanteInput valor={adelanto.voucher} onChange={(voucher) => setAdelanto({ ...adelanto, voucher })} onError={(texto) => setAviso({ tono: 'danger', texto })} />
+                <LineasPago lineas={adelanto.lineas} onChange={(lineas) => setAdelanto({ ...adelanto, lineas })} debe={falta(sel)} />
               </div>
             )}
             {sel.estado === 'DESPACHADO' && entrega && (
