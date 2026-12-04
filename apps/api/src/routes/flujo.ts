@@ -57,11 +57,6 @@ export async function calcularOrden(productoId: string, cantidad: number, criter
   };
 }
 
-/** Insumos que necesita producir `cantidad` unidades, contra el stock actual. */
-async function requerimiento(productoId: string, cantidad: number, criterio: Criterio = 'PROPORCIONAL') {
-  return (await calcularOrden(productoId, cantidad, criterio))?.insumos ?? [];
-}
-
 const hoyMasDias = (ms: number) => new Date(Date.now() - 5 * 3_600_000 + ms).toISOString();
 
 /* ------------------------------------------------ turnos de producción y franjas de entrega (Informe QA #02) */

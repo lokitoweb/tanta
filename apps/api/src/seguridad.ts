@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync, timingSafeEqual, createHash, randomInt, createHmac } from 'node:crypto';
+import { randomBytes, scryptSync, timingSafeEqual, createHash, createHmac } from 'node:crypto';
 import { argon2id } from '@noble/hashes/argon2.js';
 import { SignJWT, jwtVerify } from 'jose';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -161,10 +161,6 @@ export function totpUnaVez(usuarioId: string, secreto: string, codigo: string): 
 export function urlOtpauth(secreto: string, cuenta: string, emisor = 'Tanta'): string {
   const etiqueta = encodeURIComponent(`${emisor}:${cuenta}`);
   return `otpauth://totp/${etiqueta}?secret=${secreto}&issuer=${encodeURIComponent(emisor)}&algorithm=SHA1&digits=6&period=30`;
-}
-
-export function codigoRecuperacion(): string {
-  return String(randomInt(100000, 999999));
 }
 
 

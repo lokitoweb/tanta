@@ -62,8 +62,3 @@ export function num(v: unknown): number {
   if (v === null || v === undefined) return 0;
   return typeof v === 'number' ? v : Number(v);
 }
-
-export function numOrNull(v: unknown): number | null {
-  if (v === null || v === undefined) return null;
-  return typeof v === 'number' ? v : Number(v);
-}
