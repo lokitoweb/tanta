@@ -1970,3 +1970,27 @@ html[data-estilo="tropical"] .kpi :is(.kpi__label, .kpi__value, .kpi__nota) { co
 html[data-estilo="tropical"] .kpi:nth-child(4n+3) :is(.kpi__label, .kpi__value, .kpi__nota) { color: #3D3200; }
 html[data-estilo="tropical"] .kpi__icon { background: rgba(255, 255, 255, .28); color: #FFFFFF; }
 html[data-estilo="tropical"] .kpi:nth-child(4n+3) .kpi__icon { color: #3D3200; }
+
+/* Paletas de marca (propuesta de interfaz 03/12/2026): el acento marca los títulos de sección y el asterisco;
+   los errores en coral (estado «vencido») para no confundirse con el acento. */
+html[data-marca="propuesta"] .form__seccion b { color: var(--tanta-primario-texto); }
+html[data-marca="propuesta"] .field__aviso { color: var(--tanta-state-danger); }
+html[data-marca="propuesta"] .btn--danger { color: #FFFFFF; }
+html[data-marca="propuesta"][data-modo="oscuro"] .btn--danger { color: #14100D; }
+
+/* Menú claro (Harina y terracota): texto oscuro y resaltes con el acento sobre crema. */
+html[data-menu="claro"] .sidebar { border-right: 1px solid color-mix(in srgb, var(--tanta-surface-menu) 80%, #000); }
+html[data-menu="claro"] :is(.sidebar__brand, .sidebar__foot) { border-color: rgba(0, 0, 0, 0.08); }
+html[data-menu="claro"] .navitem:hover { background: rgba(0, 0, 0, 0.05); color: var(--tanta-text-menu); }
+html[data-menu="claro"] .navitem:hover svg { color: var(--tanta-text-menu); }
+html[data-menu="claro"] .navitem.is-active { background: color-mix(in srgb, var(--tanta-primario) 14%, transparent); color: var(--tanta-primario); box-shadow: inset 3px 0 0 var(--tanta-primario); }
+html[data-menu="claro"] .navitem.is-active svg { color: var(--tanta-primario); }
+html[data-menu="claro"] :is(.perfil__nombre, .perfil__btn:hover, .sidebar__fijar:hover) { color: var(--tanta-text-menu); }
+html[data-menu="claro"] :is(.perfil:hover, .perfil__btn:hover, .sidebar__fijar:hover) { background: rgba(0, 0, 0, 0.05); }
+html[data-menu="claro"] .brandmark--dark .brandmark__word { color: #2B1D16; }
+html[data-menu="claro"] .brandmark--dark .brandmark__pill { background: #2B1D16; color: #FBF7F0; }
+
+/* Cifras de estado (Pan por vencer): Vencido, Vence hoy y Vigente cada una en su color, siempre distinguibles. */
+:is(.t-estado--danger, .mini-stat b.t-estado--danger) { color: var(--tanta-state-danger); }
+:is(.t-estado--warn, .mini-stat b.t-estado--warn) { color: var(--tanta-state-warn); }
+:is(.t-estado--ok, .mini-stat b.t-estado--ok) { color: var(--tanta-state-ok); }

@@ -49,9 +49,9 @@ export function Vencimientos() {
       {aviso && <div className={`aviso aviso--${aviso.tono}`} role="status"><span className="aviso__icono">{aviso.tono === 'ok' ? '✓' : '!'}</span><div><p>{aviso.texto}</p></div></div>}
 
       <div className="grid grid--auto">
-        <Tarjeta className="mini-stat"><span>Vencido en almacén</span><b className={vencidos.length ? 't-neg' : ''}>{num(total(vencidos))}</b></Tarjeta>
-        <Tarjeta className="mini-stat"><span>Vence hoy</span><b>{num(total((lotes ?? []).filter((l) => l.estado === 'VENCE_HOY')))}</b></Tarjeta>
-        <Tarjeta className="mini-stat"><span>Vigente</span><b>{num(total((lotes ?? []).filter((l) => l.estado === 'VIGENTE' || l.estado === 'SIN_VENCIMIENTO')))}</b></Tarjeta>
+        <Tarjeta className="mini-stat"><span>Vencido en almacén</span><b className="t-estado t-estado--danger">{num(total(vencidos))}</b></Tarjeta>
+        <Tarjeta className="mini-stat"><span>Vence hoy</span><b className="t-estado t-estado--warn">{num(total((lotes ?? []).filter((l) => l.estado === 'VENCE_HOY')))}</b></Tarjeta>
+        <Tarjeta className="mini-stat"><span>Vigente</span><b className="t-estado t-estado--ok">{num(total((lotes ?? []).filter((l) => l.estado === 'VIGENTE' || l.estado === 'SIN_VENCIMIENTO')))}</b></Tarjeta>
       </div>
 
       {porProducto.length > 0 && puede('inventario.mover') && (

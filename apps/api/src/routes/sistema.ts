@@ -69,7 +69,8 @@ const ESQUEMAS: Record<Seccion, z.ZodTypeAny> = {
     // Relleno de las tarjetas de la web (vacío = el de la paleta).
     colorTarjeta: color.optional(),
     // Tema de la web (menú lateral y fondo): solo la web lo usa, la app móvil no.
-    tema: z.enum(['terracota', 'petroleo', 'oliva', 'marino', 'grafito', 'nube', 'noche', 'carbon', 'dorado', 'corporativo', 'vibrante', 'neobrutal', 'neon', 'vino', 'tropical']).optional(),
+    tema: z.enum(['terracota', 'petroleo', 'oliva', 'marino', 'grafito', 'nube', 'noche', 'carbon', 'dorado', 'corporativo', 'vibrante', 'neobrutal', 'neon', 'vino', 'tropical',
+      'masa', 'olivo', 'harina', 'medianoche', 'ciruela', 'cafe', 'campo', 'pizarra']).optional(),
     // Estilo de la web (forma: letra, esquinas, tarjetas, botones); solo la web.
     estilo: z.enum(['clasico', 'corporativo', 'premium', 'vibrante', 'neobrutal', 'neon', 'ejecutivo', 'tropical']).optional(),
     logoId: z.string().uuid().nullable(), iconoId: z.string().uuid().nullable(),
