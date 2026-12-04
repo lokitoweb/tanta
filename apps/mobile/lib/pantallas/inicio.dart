@@ -204,10 +204,9 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
       case PerfilApp.produccion:
         return [
           inicio,
-          _Pestana('Hoja producción', Icons.assignment_outlined, Icons.assignment, const HojaProduccion(), propia: true),
+          // Informe QA #02, sugerencia 01: 4 botones de una línea; Hoja de producción y Pedidos pendientes van en Accesos rápidos.
+          _Pestana('Producción', Icons.local_fire_department_outlined, Icons.local_fire_department, Produccion(datos: _datos)),
           _Pestana('Historial', Icons.history, Icons.history, const HistorialProduccion(), propia: true),
-          // Informe QA/UX: pedidos que no entraron a la hoja de hoy por su turno.
-          _Pestana('Pedidos pendientes', Icons.pending_actions_outlined, Icons.pending_actions, const PedidosPendientesProduccion(), propia: true),
           perfil,
         ];
       case PerfilApp.general:
@@ -577,6 +576,8 @@ class _PanelInicio extends StatelessWidget {
           if (api.puede('caja.abrir')) accion('Apertura / cierre', Icons.point_of_sale_outlined, const CajaChica()),
           if (api.puede('gastos.registrar')) accion('Gastos', Icons.receipt_long_outlined, const Gastos()),
           if (api.puede('reclamos.ver')) accion('Reclamos', Icons.support_agent_outlined, const Reclamos()),
+          // Informe QA #02, caso 03: recordatorio a sus clientes que aún no pidieron.
+          if (api.puede('clientes.avisar')) accion('Avisos a clientes', Icons.campaign_outlined, const AvisosClientes()),
           if (api.puede('promociones.gestionar')) accion('Promos', Icons.local_offer_outlined, Promociones(productos: (datos['productos'] as List? ?? const []).cast<Map<String, dynamic>>().where((p) => p['insumoId'] == null).toList())),
         ];
       case PerfilApp.almacen:
@@ -588,9 +589,9 @@ class _PanelInicio extends StatelessWidget {
         ];
       case PerfilApp.produccion:
         return [
+          accion('Hoja de producción', Icons.assignment_outlined, const HojaProduccion()),
+          accion('Pedidos pendientes', Icons.pending_actions_outlined, const PedidosPendientesProduccion()),
           if (api.puede('produccion.planificar')) accion('Nueva OP', Icons.add_task_outlined, NuevaOrden(datos: datos)),
-          accion('Órdenes de producción', Icons.local_fire_department_outlined,
-              Scaffold(appBar: AppBar(title: const Text('Órdenes de producción')), body: Produccion(datos: datos))),
         ];
       case PerfilApp.general:
         break;

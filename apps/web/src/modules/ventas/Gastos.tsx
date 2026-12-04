@@ -14,13 +14,14 @@ interface Gasto { codigo: string; concepto: string; fecha: string; monto: number
   tipoGastoNombre: string | null; docTipo: string | null; docSerie: string | null; docNumero: string | null; autorizadoPor: string | null }
 
 const hoy = () => new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 10);
-const nuevo = () => ({ fecha: hoy(), docTipo: '', serie: '', numero: '', tipo: '', glosa: '', monto: '', autorizado: '', medio: '', imagen: null as string | null });
+const nuevo = () => ({ fecha: hoy(), docTipo: '', serie: '', numero: '', tipo: '', glosa: '', monto: '', autorizado: '', medio: '', operacion: '', imagen: null as string | null });
 
 /** Gastos de caja chica (menú, gasolina, distribución…): salen de la caja abierta y entran a la liquidación diaria. */
 export function Gastos() {
   const cat = useCatalogos();
   const tipos = cat.tiposGasto;
-  const medios = cat.mediosPago.filter((m) => m.cajaChica);
+  // Informe QA #02, caso 01: efectivo (de la caja) o un medio con n.° de operación habilitado para pagos (Yape, Plin, transferencia…).
+  const medios = cat.mediosPago.filter((m) => m.enCompras && !m.esCredito && (m.cajaChica || m.requiereOperacion));
   const [lista, setLista] = useState<Gasto[] | null>(null);
   const [cargaError, setCargaError] = useState<string | null>(null);
   const [form, setForm] = useState<ReturnType<typeof nuevo> | null>(null);
@@ -30,14 +31,16 @@ export function Gastos() {
   const cargar = () => api<Gasto[]>('/pagos-costos').then((l) => { setLista(l.filter((x) => x.tipoGastoNombre)); setCargaError(null); }).catch((e) => setCargaError(e.message));
   useEffect(() => { void cargar(); }, []);
 
-  const valido = form && form.tipo && form.glosa.trim().length >= 2 && Number(form.monto) > 0 && form.autorizado.trim().length >= 2 && (form.medio || medios[0]);
+  const medioSel = medios.find((m) => m.codigo === form?.medio);
+  const valido = form && form.tipo && form.glosa.trim().length >= 2 && Number(form.monto) > 0 && form.autorizado.trim().length >= 2 && medioSel
+    && (!medioSel.requiereOperacion || form.operacion.trim().length >= 3);
   const guardar = async () => {
     if (!form) return;
     setGuardando(true);
     try {
       const r = await api<{ codigo: string }>('/pagos-costos', { method: 'POST', conIdempotencia: true, body: {
         concepto: form.glosa.trim(), fechaOperacion: form.fecha, periodoMes: Number(form.fecha.slice(5, 7)), periodoAnio: Number(form.fecha.slice(0, 4)), monto: Number(form.monto),
-        caja: 'CHICA', medio: form.medio || medios[0].codigo, tipoGasto: form.tipo, docTipo: form.docTipo || null, docSerie: form.serie, docNumero: form.numero, autorizadoPor: form.autorizado.trim(), comprobante: form.imagen } });
+        caja: 'CHICA', medio: form.medio, nroOperacion: form.operacion.trim(), tipoGasto: form.tipo, docTipo: form.docTipo || null, docSerie: form.serie, docNumero: form.numero, autorizadoPor: form.autorizado.trim(), comprobante: form.imagen } });
       setForm(null);
       setAviso({ tono: 'ok', texto: `Gasto ${r.codigo} registrado.` });
       await cargar();
@@ -51,7 +54,7 @@ export function Gastos() {
         acciones={<Boton variant="primary" icono="plus" onClick={() => { setAviso(null); setForm(nuevo()); }}>Registrar gasto</Boton>} />
       {aviso && <div className={`aviso aviso--${aviso.tono}`} role="status"><span className="aviso__icono">{aviso.tono === 'ok' ? '✓' : '!'}</span><div><p>{aviso.texto}</p></div></div>}
 
-      <Dialogo abierto={form !== null} titulo="Registrar gasto" descripcion="Sale de la caja chica abierta." onCerrar={() => setForm(null)}
+      <Dialogo abierto={form !== null} titulo="Registrar gasto" descripcion="Se registra en la caja chica abierta y en su liquidación del día." onCerrar={() => setForm(null)}
         acciones={<><Boton onClick={() => setForm(null)}>Cancelar</Boton><Boton variant="primary" disabled={!valido || guardando} onClick={() => void guardar()}>{guardando ? 'Registrando…' : 'Registrar gasto'}</Boton></>}>
         {form && <div className="form form--2col form--dialogo">
           <label className="field"><span className="field__label">Fecha</span><input className="field__input" type="date" max={hoy()} value={form.fecha} onChange={(e) => setForm({ ...form, fecha: e.target.value })} /></label>
@@ -66,8 +69,11 @@ export function Gastos() {
           <label className="field field--ancho"><span className="field__label">Glosa</span><input className="field__input" maxLength={120} placeholder="Gasto de menú" value={form.glosa} onChange={(e) => setForm({ ...form, glosa: e.target.value })} /></label>
           <label className="field"><span className="field__label">Monto (S/)</span><InputNumero className="field__input" valor={aNumero(form.monto)} onValor={(n) => { const v = String(n); setForm({ ...form, monto: v }); }} /></label>
           <label className="field"><span className="field__label">Autorizado por</span><input className="field__input" maxLength={80} value={form.autorizado} onChange={(e) => setForm({ ...form, autorizado: e.target.value })} /></label>
-          {medios.length > 1 && <label className="field"><span className="field__label">Medio de pago</span>
-            <select className="field__input" value={form.medio || medios[0].codigo} onChange={(e) => setForm({ ...form, medio: e.target.value })}>{medios.map((m) => <option key={m.codigo} value={m.codigo}>{m.nombre}</option>)}</select></label>}
+          <label className="field"><span className="field__label">Medio de pago</span>
+            <select className="field__input" required value={form.medio} onChange={(e) => setForm({ ...form, medio: e.target.value })}><option value="">Elige</option>{medios.map((m) => <option key={m.codigo} value={m.codigo}>{m.nombre}</option>)}</select>
+            <span className="field__ayuda">{!medioSel ? 'Con qué se pagó' : medioSel.cajaChica ? 'Sale del efectivo de la caja chica' : 'Sale de su cuenta; no descuenta el efectivo de la caja'}</span></label>
+          {medioSel?.requiereOperacion && <label className="field"><span className="field__label">N.° de operación</span>
+            <input className="field__input" maxLength={60} value={form.operacion} onChange={(e) => setForm({ ...form, operacion: e.target.value })} /></label>}
           <ComprobanteInput valor={form.imagen} onChange={(imagen) => setForm({ ...form, imagen })} onError={(t) => setAviso({ tono: 'danger', texto: t })} />
         </div>}
       </Dialogo>

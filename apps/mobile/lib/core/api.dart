@@ -611,8 +611,8 @@ class Api {
 
   /// El cliente no elige forma de pago al pedir: cómo paga (o si queda debiendo) se registra al entregar.
   /// La fecha de entrega la calcula el servidor con la hora de corte; va a la tienda del cliente.
-  Future<Map<String, dynamic>> crearPedido({required List<Map<String, dynamic>> items, String observaciones = '', String direccion = '', String? comprobanteTipo, String? turno}) async =>
-      await _post('/pedidos', {'items': items, 'observaciones': observaciones, 'direccion': direccion, if (comprobanteTipo != null) 'comprobanteTipo': comprobanteTipo, if (turno != null) 'turno': turno},
+  Future<Map<String, dynamic>> crearPedido({required List<Map<String, dynamic>> items, String observaciones = '', String direccion = '', String? comprobanteTipo, String? turno, String? fechaEntrega}) async =>
+      await _post('/pedidos', {'items': items, 'observaciones': observaciones, 'direccion': direccion, if (comprobanteTipo != null) 'comprobanteTipo': comprobanteTipo, if (turno != null) 'turno': turno, if (fechaEntrega != null) 'fechaEntrega': fechaEntrega},
           idempotente: true) as Map<String, dynamic>;
   /// Franjas de entrega (mañana, tarde) con la fecha que tendría un pedido hecho ahora y si toca el aviso para pedir.
   Future<List<Map<String, dynamic>>> turnosEntrega() async => (await _get('/pedidos/turnos') as List).cast<Map<String, dynamic>>();

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { q, tx, uno, num } from '../db.js';
 import { autenticar, exigir, error } from '../seguridad.js';
 import { auditar } from '../auditoria.js';
-import { calcularOrden, fechaEntregaSugerida, reservarListo } from './flujo.js';
+import { calcularOrden, fechaEntregaSugerida, reservarListo, turnosActivos, turnoDeLaHoja, fechaDelTurno, puedeIniciarTurno } from './flujo.js';
 import { cierreOP, congelarReceta } from './operaciones.js';
 import { avisar } from './notificaciones.js';
 
@@ -103,19 +103,23 @@ export async function rutasHojas(app: FastifyInstance) {
     if (!exigir(req, reply, 'produccion.ver')) return;
     const p = Fecha.safeParse(req.query);
     if (!p.success) return reply.code(422).send(error(422, 'DATOS_INVALIDOS', 'Fecha inválida.'));
-    const turno = p.data.turno || null;
+    // Informe QA #02, caso 06: sin turno elegido se propone el que toca (tras cerrar el día pasa a la noche) y la fecha sale del turno.
+    const sugerido = await turnoDeLaHoja();
+    const turno = p.data.turno || sugerido?.turno.codigo || null;
+    const cat = turno ? (await turnosActivos()).find((t) => t.codigo === turno) : undefined;
     const fechas = (await q<{ fecha: string }>(`SELECT DISTINCT p.fecha_entrega::text fecha FROM core.pedido p JOIN core.pedido_detalle d ON d.pedido_id = p.id
       WHERE p.estado = 'CONFIRMADO' AND d.promocion_id IS NULL AND ${DEL_TURNO(1)} ORDER BY 1 LIMIT 30`, [turno])).map((f) => f.fecha);
-    const fecha = p.data.fecha ?? fechas[0] ?? await fechaEntregaSugerida();
+    const fecha = p.data.fecha ?? (cat?.hora_fin ? fechaDelTurno(cat) : fechas[0] ?? await fechaEntregaSugerida());
     const ver = vista(req.usuario!.permisos);
     const { clientes, filas } = await matriz(`p.estado = 'CONFIRMADO' AND p.fecha_entrega = $1::date AND ${DEL_TURNO(2)}`, [fecha, turno], ver.clientes);
     // Sin receta se avisa a todos; el kárdex (consumos y totales) solo a quien ve el inventario.
     const { insumos, sinReceta } = await insumosDe(filas, ver.costos);
-    return { fecha, turno, fechas, clientes, filas, insumos: ver.insumos ? insumos : [], sinReceta };
+    // Si aún no es hora de iniciar ese turno (o la fecha no es la que produce), el mensaje se muestra y «Cerrar pedidos» se desactiva.
+    return { fecha, turno, turnoSugerido: sugerido?.turno.codigo ?? null, disponible: cat ? puedeIniciarTurno(cat, fecha) : null, fechas, clientes, filas, insumos: ver.insumos ? insumos : [], sinReceta };
   });
 
-  // Informe QA/UX: pedidos confirmados que aún no entran a la hoja de hoy por su turno (p. ej. «mañana en la tarde»).
-  // Se producen el día de su entrega, o la víspera si su turno es de noche; sin turno, la víspera (como antes).
+  // Informe QA #02, caso 05: todos los pedidos confirmados que aún no están en un lote (el corte de un turno no oculta los de otros),
+  // por día de producción y turno: el de su entrega, o la víspera si su turno es de noche; sin turno, la víspera (como antes).
   app.get('/produccion/pendientes', { preHandler: autenticar }, async (req, reply) => {
     if (!exigir(req, reply, 'produccion.ver')) return;
     const ver = vista(req.usuario!.permisos);
@@ -124,7 +128,7 @@ export async function rutasHojas(app: FastifyInstance) {
              (p.fecha_entrega - CASE WHEN coalesce(t.dia_anterior, true) THEN 1 ELSE 0 END)::text produce,
              json_agg(json_build_object('producto', d.producto, 'cantidad', d.cantidad) ORDER BY d.producto) items
       FROM core.pedido p JOIN core.pedido_detalle d ON d.pedido_id = p.id AND d.promocion_id IS NULL LEFT JOIN core.turno_produccion t ON t.codigo = p.turno
-      WHERE p.estado = 'CONFIRMADO' AND p.hoja_id IS NULL AND p.fecha_entrega - CASE WHEN coalesce(t.dia_anterior, true) THEN 1 ELSE 0 END > core.hoy_lima()
+      WHERE p.estado = 'CONFIRMADO' AND p.hoja_id IS NULL
       GROUP BY p.id, t.codigo ORDER BY 7, p.turno NULLS LAST, p.creado_en LIMIT 300`);
     return filas.map((f) => ({ codigo: f.codigo, ...(ver.clientes ? { cliente: f.cliente } : {}), fecha: f.fecha, turno: f.turno, turnoNombre: f.turno_nombre, entrega: f.entrega, produce: f.produce,
       items: (f.items as unknown as Array<{ producto: string; cantidad: string }>).map((i) => ({ producto: i.producto, cantidad: num(i.cantidad) })) }));
@@ -160,6 +164,9 @@ export async function rutasHojas(app: FastifyInstance) {
         const turnos = (await c.query<{ codigo: string }>('SELECT codigo FROM core.turno_produccion WHERE activo')).rows.map((x) => x.codigo);
         if (turnos.length && !p.data.turno) throw fallo(422, 'Elige el turno de esta producción.');
         if (p.data.turno && !turnos.includes(p.data.turno)) throw fallo(422, 'Ese turno no existe o está inactivo.');
+        const cat = p.data.turno ? (await turnosActivos()).find((t) => t.codigo === p.data.turno) : undefined;
+        const bloqueo = cat ? puedeIniciarTurno(cat, p.data.fecha) : null;
+        if (bloqueo) throw fallo(409, bloqueo);
         // Solo los pedidos de este turno (y los sin turno): los de otro turno esperan su propia hoja.
         const pedidos = (await c.query<{ id: string }>(`SELECT p.id FROM core.pedido p WHERE p.estado = 'CONFIRMADO' AND p.fecha_entrega = $1::date AND ${DEL_TURNO(2)}
           AND EXISTS (SELECT 1 FROM core.pedido_detalle d WHERE d.pedido_id = p.id AND d.promocion_id IS NULL) ORDER BY p.id FOR UPDATE`, [p.data.fecha, p.data.turno ?? null])).rows.map((x) => x.id);

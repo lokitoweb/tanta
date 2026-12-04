@@ -492,7 +492,7 @@ class _HojaCobroState extends State<HojaCobro> {
               initialValue: l.medio,
               isExpanded: true,
               decoration: InputDecoration(labelText: _lineas.length > 1 ? 'Forma de pago ${i + 1}' : 'Forma de pago'),
-              items: [for (final m in _medios) DropdownMenuItem(value: '${m['codigo']}', child: Text('${m['nombre']}'))],
+              items: [for (final m in _medios) DropdownMenuItem(value: '${m['codigo']}', child: Text(etiquetaMedio(m), overflow: TextOverflow.ellipsis))],
               onChanged: (v) => setState(() => l.medio = v ?? l.medio),
             ),
           ),

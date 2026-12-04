@@ -13,7 +13,7 @@ const aNumero = (x: string): number | '' => (x === '' ? '' : Number(x));
 interface Cliente { id: string; nombre: string }
 interface Fila { productoId: string; producto: string; porCliente: Record<string, number>; pedido: number }
 interface InsumoHoja { insumoId: string; insumo: string; unidad: string; cantidad: number; stock: number; restante: number; minimo: number; costoUnitario?: number; costoTotal?: number; estado: 'NORMAL' | 'ALERTA' | 'FALTA' }
-interface Abierta { fecha: string; fechas: string[]; clientes: Cliente[]; filas: Fila[]; insumos: InsumoHoja[]; sinReceta: string[] }
+interface Abierta { fecha: string; turno?: string | null; turnoSugerido?: string | null; disponible?: string | null; fechas: string[]; clientes: Cliente[]; filas: Fila[]; insumos: InsumoHoja[]; sinReceta: string[] }
 interface Hoja { codigo: string; fecha: string; estado: 'EN_PRODUCCION' | 'CERRADA'; cerradaEn: string | null; productos: number; unidades: number; turno?: string | null; turnoNombre?: string | null }
 interface Resumen { op: string; productoId: string; producto: string; pedido: number; real: number | null; costo?: number | null; venta?: number | null; rentabilidad?: number | null; pctRentabilidad?: number | null }
 interface Detalle extends Omit<Hoja, 'productos' | 'unidades'> { tolerancia: number; clientes: Cliente[]; filas: Fila[]; resumen: Resumen[];
@@ -62,7 +62,8 @@ export function HojaProduccion() {
   const { turnosProduccion } = useCatalogos();
   const [turno, setTurno] = useState('');
   const [filtroTurno, setFiltroTurno] = useState('');
-  useEffect(() => { if (!turno && turnosProduccion[0]) setTurno(turnosProduccion[0].codigo); }, [turnosProduccion, turno]);
+  // Informe QA #02, caso 06: sin elegir, la hoja abre en el turno que toca (tras cerrar el día pasa a la noche) y con su fecha.
+  useEffect(() => { if (!turno && hoja?.turno) setTurno(hoja.turno); }, [hoja, turno]);
   // El turno elegido va en el título de la hoja impresa y en el nombre del archivo (quien cierra pedidos es quien lo elige).
   // Informe QA/UX: el turno filtra la hoja (noche → entrega en la mañana, día → en la tarde).
   const turnoNombre = turnosProduccion.find((t) => t.codigo === turno)?.nombre.toLowerCase();
@@ -89,6 +90,7 @@ export function HojaProduccion() {
   };
   const cerrarPedidos = () => accion(async () => {
     const r = await api<{ codigo: string }>('/produccion/hoja/cerrar-pedidos', { method: 'POST', body: { fecha: hoja!.fecha, ...(turno ? { turno } : {}) } });
+    setTurno(''); setFecha('');
     return `${r.codigo}${turno ? ` (turno ${turnosProduccion.find((t) => t.codigo === turno)?.nombre.toLowerCase() ?? turno})` : ''}: pedidos en producción. Al terminar, indica la producción real.`;
   });
   const cerrarProduccion = () => accion(async () => {
@@ -96,6 +98,7 @@ export function HojaProduccion() {
       body: { lineas: det!.resumen.map((x) => ({ productoId: x.productoId, real: Number(reales[x.productoId]) || 0 })), confirmar: confirmado } });
     const c = det!.codigo;
     await abrir(c);
+    setTurno(''); setFecha('');
     return `${c} grabada: los panes entraron al almacén y se descargaron los insumos · ${r.listos} pedido(s) listo(s) para despacho${r.sinStock.length ? ` · sin stock: ${r.sinStock.join(', ')}` : ''}.`;
   });
 
@@ -129,11 +132,12 @@ export function HojaProduccion() {
               <Boton icono="report" disabled={!hoja.filas.length} onClick={() => imprimirSolo('hoja-abierta', archivoHoja(hoja.fecha))}>PDF</Boton>
               {turnosProduccion.length > 0 && <select className="field__input" aria-label="Turno" value={turno} onChange={(e) => { setTurno(e.target.value); setFecha(''); }}>
                 {turnosProduccion.map((t) => <option key={t.codigo} value={t.codigo}>Turno {t.nombre.toLowerCase()}{t.entrega ? ` · entrega ${t.entrega.toLowerCase()}` : ''}</option>)}</select>}
-              {puede('produccion.planificar') && <Boton variant="primary" disabled={ocupado || !hoja.filas.length || hoja.sinReceta.length > 0} onClick={() => void cerrarPedidos()}>Cerrar pedidos</Boton>}
+              {puede('produccion.planificar') && <Boton variant="primary" disabled={ocupado || !hoja.filas.length || hoja.sinReceta.length > 0 || !!hoja.disponible} title={hoja.disponible ?? undefined} onClick={() => void cerrarPedidos()}>Cerrar pedidos</Boton>}
             </div>
           </div>
           {hoja.filas.length ? <Matriz id="hoja-abierta" titulo={`Hoja de producción · entrega ${dma(hoja.fecha)}${turnoNombre ? ` · turno ${turnoNombre}` : ''}`} clientes={hoja.clientes} filas={hoja.filas} /> : <Vacio titulo="Sin pedidos confirmados para esta fecha" icono="clipboard" />}
         </Tarjeta>
+        {hoja.disponible && <div className="aviso aviso--warn" role="status"><span className="aviso__icono">!</span><div><p>{hoja.disponible}</p></div></div>}
         {hoja.sinReceta.length > 0 && <div className="aviso aviso--danger" role="alert"><span className="aviso__icono">!</span><div><p>Sin receta vigente: {hoja.sinReceta.join(', ')}. Créala en Recetas para poder cerrar los pedidos.</p></div></div>}
         {hoja.insumos.length > 0 && (
           <Tarjeta padding="none">

@@ -102,7 +102,10 @@ test('Del pedido a la cobranza: hoja de producción, cierre con lo real, despach
 
   // Cerrar pedidos: pasan a producción.
   assert.equal((await api(cli, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha })).s, 403, 'un cliente no cierra');
-  const cierre = await api(pro, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha, turno: 'MANANA' });
+  // Turno sin horario (las horas de Día y Noche dependen del reloj; aquí se prueba el flujo, no el horario).
+  sql("INSERT INTO core.turno_produccion (codigo, nombre, orden) VALUES ('LIBRE', 'Libre (pruebas)', 98) ON CONFLICT (codigo) DO UPDATE SET activo = true");
+  const cierre = await api(pro, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha, turno: 'LIBRE' });
+  sql("UPDATE core.turno_produccion SET activo = false WHERE codigo = 'LIBRE'");
   assert.equal(cierre.s, 201, JSON.stringify(cierre.b));
   assert.match(cierre.b.codigo, /^LOT \d+$/);
   const cod = encodeURIComponent(cierre.b.codigo);

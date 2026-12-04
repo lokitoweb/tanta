@@ -26,6 +26,13 @@ bool requiereOperacion(String codigo) => medioPago(codigo)?['requiereOperacion']
 bool esCredito(String codigo) => medioPago(codigo)?['esCredito'] == true;
 String nombreMedio(String codigo) => '${medioPago(codigo)?['nombre'] ?? codigo}';
 
+/// Informe QA #02, caso 03: el medio con la cuenta a la que llega («Yape · Panadería Tanta · N.° …»), salvo el efectivo.
+String etiquetaMedio(Map<String, dynamic> m) {
+  final k = _lista('cuentasCaja').where((x) => x['codigo'] == m['cuentaCaja']).firstOrNull;
+  if (k == null || k['tipo'] == 'EFECTIVO') return '${m['nombre']}';
+  return '${m['nombre']} · ${k['nombre']}${'${k['numero'] ?? ''}'.isEmpty ? '' : ' · N.° ${k['numero']}'}';
+}
+
 List<Map<String, dynamic>> tiposGasto() => _lista('tiposGasto');
 
 /// Boleta, factura, nota de pedido… lo que el cliente elige al cerrar su pedido (la factura exige RUC).

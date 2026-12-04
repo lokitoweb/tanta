@@ -382,8 +382,9 @@ class _ConfirmarPedidoState extends State<ConfirmarPedido> {
   bool _enviando = false;
   // Informe QA/UX: el cliente elige entrega en la mañana o en la tarde (turnos del catálogo); define el turno que lo produce.
   List<Map<String, dynamic>> _turnos = const [];
-  String? _turno;
-  Map<String, dynamic>? get _franja => _turnos.where((t) => t['codigo'] == _turno).firstOrNull;
+  // Franja elegida (turno + fecha): la tarde de hoy y la de mañana son del mismo turno pero distinta fecha.
+  String? _turno, _fechaFranja;
+  Map<String, dynamic>? get _franja => _turnos.where((t) => t['codigo'] == _turno && t['fecha'] == _fechaFranja).firstOrNull;
 
   @override
   void initState() {
@@ -445,6 +446,7 @@ class _ConfirmarPedidoState extends State<ConfirmarPedido> {
         observaciones: _obs.text.trim(),
         comprobanteTipo: _comp,
         turno: _turno,
+        fechaEntrega: _fechaFranja,
       );
       carrito.value = {};
       nav.popUntil((r) => r.isFirst);
@@ -466,7 +468,7 @@ class _ConfirmarPedidoState extends State<ConfirmarPedido> {
   @override
   Widget build(BuildContext context) {
     final t = totalesCarrito(widget.productos);
-    final valido = carrito.value.isNotEmpty && _dir.text.trim().length >= 5 && (_turnos.isEmpty || _turno != null);
+    final valido = carrito.value.isNotEmpty && _dir.text.trim().length >= 5 && (_turnos.isEmpty || _franja != null);
     final franja = _franja;
     return Scaffold(
       appBar: AppBar(title: const Text('Confirmar pedido')),
@@ -478,7 +480,8 @@ class _ConfirmarPedidoState extends State<ConfirmarPedido> {
           const SizedBox(height: 6),
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (final t in _turnos)
-              ChoiceChip(label: Text('${t['entrega']} del ${fechaCorta('${t['fecha']}')}'), selected: _turno == t['codigo'], onSelected: (_) => setState(() => _turno = '${t['codigo']}')),
+              ChoiceChip(label: Text('${t['entrega']} del ${fechaCorta('${t['fecha']}')}'), selected: _turno == t['codigo'] && _fechaFranja == t['fecha'],
+                  onSelected: (_) => setState(() { _turno = '${t['codigo']}'; _fechaFranja = '${t['fecha']}'; })),
           ]),
           const SizedBox(height: 8),
         ],

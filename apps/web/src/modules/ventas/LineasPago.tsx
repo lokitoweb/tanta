@@ -8,7 +8,13 @@ export interface LineaPago { monto: string; medio: string; referencia: string }
 
 /** Medios habilitados para cobranza y utilidades: lo usan «Registrar pago» y «Entregar y cobrar». */
 export function useMediosCobro() {
-  const medios = useCatalogos().mediosPago.filter((m) => m.enCobranza);
+  const cat = useCatalogos();
+  const medios = cat.mediosPago.filter((m) => m.enCobranza);
+  // Informe QA #02, caso 03: el medio con la cuenta a la que llega (Maestros → Catálogos → Cuentas de caja), salvo el efectivo.
+  const etiqueta = (m: { nombre: string; cuentaCaja: string | null }) => {
+    const k = cat.cuentasCaja.find((x) => x.codigo === m.cuentaCaja);
+    return k && k.tipo !== 'EFECTIVO' ? `${m.nombre} · ${k.nombre}${k.numero ? ` · N.° ${k.numero}` : ''}` : m.nombre;
+  };
   const nombre = (medio: string) => medios.find((m) => m.codigo === medio)?.nombre ?? medio;
   const pideOperacion = (medio: string) => !!medios.find((m) => m.codigo === medio)?.requiereOperacion;
   const lineaNueva = (monto: number, medio = medios[0]?.codigo ?? ''): LineaPago => ({ monto: monto > 0 ? monto.toFixed(2) : '', medio, referencia: '' });
@@ -22,12 +28,12 @@ export function useMediosCobro() {
     return { suma, queda: debe - suma, problema };
   };
   const aPagos = (lineas: LineaPago[]) => lineas.map((l) => ({ monto: Number(Number(l.monto).toFixed(2)), medio: l.medio, referencia: l.referencia.trim() }));
-  return { medios, nombre, pideOperacion, lineaNueva, revisar, aPagos };
+  return { medios, nombre, etiqueta, pideOperacion, lineaNueva, revisar, aPagos };
 }
 
 /** Filas de formas de pago con «Agregar otra», el resumen (cobras / queda) y lo que falta. Va dentro de un .form--2col. */
 export function LineasPago({ lineas, onChange, debe, otras = 0 }: { lineas: LineaPago[]; onChange: (l: LineaPago[]) => void; debe: number; otras?: number }) {
-  const { medios, pideOperacion, lineaNueva, revisar } = useMediosCobro();
+  const { medios, etiqueta, pideOperacion, lineaNueva, revisar } = useMediosCobro();
   const { suma, queda, problema } = revisar(lineas, debe);
   // «otras»: deudas del cliente que no entran en este cobro; siguen pendientes aunque este se pague completo.
   const resta = queda + otras;
@@ -39,7 +45,7 @@ export function LineasPago({ lineas, onChange, debe, otras = 0 }: { lineas: Line
       {lineas.map((l, i) => (
         <div key={i} className="pago-linea field--ancho">
           <label className="field"><span className="field__label">{lineas.length > 1 ? `Forma de pago ${i + 1}` : 'Forma de pago'}</span>
-            <select className="field__input" value={l.medio} onChange={(e) => cambiar(i, { medio: e.target.value })}>{medios.map((m) => <option key={m.codigo} value={m.codigo}>{m.nombre}</option>)}</select></label>
+            <select className="field__input" value={l.medio} onChange={(e) => cambiar(i, { medio: e.target.value })}>{medios.map((m) => <option key={m.codigo} value={m.codigo}>{etiqueta(m)}</option>)}</select></label>
           <label className="field"><span className="field__label">Monto (S/)</span>
             <input className="field__input" type="number" min="0.01" step="0.01" value={l.monto} onChange={(e) => cambiar(i, { monto: e.target.value })} /></label>
           <label className="field"><span className="field__label">N.° de operación {pideOperacion(l.medio) ? '(obligatorio)' : '(opcional)'}</span>

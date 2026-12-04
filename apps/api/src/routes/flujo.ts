@@ -64,6 +64,79 @@ async function requerimiento(productoId: string, cantidad: number, criterio: Cri
 
 const hoyMasDias = (ms: number) => new Date(Date.now() - 5 * 3_600_000 + ms).toISOString();
 
+/* ------------------------------------------------ turnos de producción y franjas de entrega (Informe QA #02) */
+// Día 06:00–15:00 produce las entregas de la tarde del mismo día; Noche desde las 20:00 produce las de la mañana siguiente.
+// Las horas son del catálogo (Maestros → Catálogos → Turnos de producción). Momentos como texto 'YYYY-MM-DD HH:MM' (Lima).
+export type TurnoCat = { codigo: string; nombre: string; entrega: string | null; dia_anterior: boolean; hora_inicio: string | null; hora_fin: string | null };
+export const momentoLima = () => { const a = hoyMasDias(0); return `${a.slice(0, 10)} ${a.slice(11, 16)}`; };
+export const masDias = (f: string, n: number) => new Date(Date.parse(`${f}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+export const turnosActivos = () => q<TurnoCat>('SELECT codigo, nombre, entrega, dia_anterior, hora_inicio, hora_fin FROM core.turno_produccion WHERE activo ORDER BY orden, codigo');
+/** 20:00 → «08:00 p.m.» */
+export const hora12 = (h: string) => { const [x, m] = h.split(':').map(Number); return `${String(x % 12 || 12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${x < 12 ? 'a.m.' : 'p.m.'}`; };
+
+/** Cuándo empieza y termina la producción de las entregas de `fecha` en ese turno (la noche produce la víspera y cruza la medianoche). */
+export function ventanaTurno(t: TurnoCat, fecha: string) {
+  const dia = t.dia_anterior ? masDias(fecha, -1) : fecha;
+  const cruza = !!t.hora_inicio && !!t.hora_fin && t.hora_fin <= t.hora_inicio;
+  return { inicio: t.hora_inicio ? `${dia} ${t.hora_inicio}` : null, fin: t.hora_fin ? `${cruza ? masDias(dia, 1) : dia} ${t.hora_fin}` : null };
+}
+
+/** Fecha de entrega que el turno produce ahora (o en su próxima ventana): la primera cuya producción aún no terminó. */
+export function fechaDelTurno(t: TurnoCat, ahora = momentoLima()) {
+  const hoy = ahora.slice(0, 10);
+  for (let n = 0; n < 3; n++) { const f = masDias(hoy, n), v = ventanaTurno(t, f); if (!v.fin || ahora < v.fin) return f; }
+  return masDias(hoy, 1);
+}
+
+const hojaCierra = (hojas: Array<{ fecha: string; turno: string | null }>, fecha: string, turno: string) => hojas.some((h) => h.fecha === fecha && (h.turno === null || h.turno === turno));
+
+/**
+ * Franjas que el cliente puede elegir, en orden cronológico (mañana antes que tarde). Una franja se cierra cuando Producción
+ * cierra los pedidos de ese turno (ya hay hoja) o cuando termina el horario del turno que la produce.
+ * Horizonte (Informe QA #02): hasta el día siguiente completo, y al menos dos opciones (máx. 1,5 días). `todas`: sin horizonte.
+ */
+export async function franjasEntrega(op: { todas?: boolean; minima?: string } = {}) {
+  const ahora = momentoLima(), hoy = ahora.slice(0, 10);
+  const ts = (await turnosActivos()).filter((t) => t.entrega);
+  const hojas = await q<{ fecha: string; turno: string | null }>('SELECT fecha::text fecha, turno FROM core.hoja_produccion WHERE fecha >= $1::date', [hoy]);
+  const libres: Array<{ codigo: string; nombre: string; entrega: string; fecha: string; inicio: string | null }> = [];
+  for (let n = 0; n < 8; n++) {
+    const fecha = masDias(hoy, n);
+    if (op.minima && fecha < op.minima) continue;
+    for (const t of ts) {
+      const v = ventanaTurno(t, fecha);
+      if (hojaCierra(hojas, fecha, t.codigo) || (v.fin && ahora >= v.fin)) continue;
+      libres.push({ codigo: t.codigo, nombre: t.nombre, entrega: t.entrega!, fecha, inicio: v.inicio });
+    }
+  }
+  libres.sort((a, b) => a.fecha.localeCompare(b.fecha) || (a.inicio ?? '').localeCompare(b.inicio ?? ''));
+  if (op.todas) return libres;
+  const lista = libres.filter((f) => f.fecha <= masDias(hoy, 1));
+  while (lista.length < 2 && lista.length < libres.length) lista.push(libres[lista.length]);
+  return lista;
+}
+
+/** Turno que toca en la hoja: el de la ventana en curso o la próxima, saltando el que ya se cerró (tras el día pasa a la noche). */
+export async function turnoDeLaHoja(): Promise<{ turno: TurnoCat; fecha: string } | null> {
+  const ahora = momentoLima();
+  const ts = await turnosActivos();
+  if (!ts.length) return null;
+  const hojas = await q<{ fecha: string; turno: string | null }>('SELECT fecha::text fecha, turno FROM core.hoja_produccion WHERE fecha >= $1::date', [masDias(ahora.slice(0, 10), -1)]);
+  const c = ts.map((t) => ({ turno: t, fecha: fechaDelTurno(t, ahora) })).map((x) => ({ ...x, inicio: ventanaTurno(x.turno, x.fecha).inicio ?? '9999', cerrado: hojaCierra(hojas, x.fecha, x.turno.codigo) }));
+  const abiertos = c.filter((x) => !x.cerrado).sort((a, b) => a.inicio.localeCompare(b.inicio));
+  const x = abiertos[0] ?? c[0];
+  return { turno: x.turno, fecha: x.fecha };
+}
+
+/** Informe QA #02, caso 06: los pedidos de un turno se cierran (empieza su producción) solo desde su hora de inicio y para la fecha que produce. */
+export function puedeIniciarTurno(t: TurnoCat, fecha: string, ahora = momentoLima()): string | null {
+  if (!t.hora_inicio) return null;
+  const esperada = fechaDelTurno(t, ahora);
+  if (fecha !== esperada) return `El turno ${t.nombre.toLowerCase()} produce ahora las entregas del ${esperada.split('-').reverse().join('/')}.`;
+  const v = ventanaTurno(t, fecha);
+  return v.inicio && ahora < v.inicio ? `Turno ${t.nombre.toLowerCase()}: disponible a partir de las ${hora12(t.hora_inicio)}` : null;
+}
+
 /** Entrega al día siguiente; el mismo día si se pide antes de la hora de corte (parámetro administrable). */
 export async function fechaEntregaSugerida(horasMinimas = 0, turno: string | null = null): Promise<string> {
   const corte = (await uno<{ valor: string }>("SELECT valor FROM core.parametro WHERE clave = 'hora_corte_mismo_dia'"))?.valor ?? '00:00';
@@ -73,7 +146,11 @@ export async function fechaEntregaSugerida(horasMinimas = 0, turno: string | nul
   const minima = hoyMasDias(horasMinimas * 3_600_000).slice(0, 10);
   // Word 04: iniciada la producción de una fecha (ya tiene hoja), los pedidos nuevos pasan a la siguiente.
   // Con turno (Informe QA/UX): cerrado ese turno, el pedido pasa al mismo turno del día siguiente; los otros turnos siguen abiertos.
-  if (turno) return (await uno<{ f: string }>('SELECT core.entrega_libre($1::date, $2)::text f', [base > minima ? base : minima, turno]))!.f;
+  if (turno) {
+    const f = (await franjasEntrega({ todas: true, minima })).find((x) => x.codigo === turno);
+    if (f) return f.fecha;
+    return (await uno<{ f: string }>('SELECT core.entrega_libre($1::date, $2)::text f', [base > minima ? base : minima, turno]))!.f;
+  }
   return (await uno<{ f: string }>('SELECT core.entrega_libre($1::date)::text f', [base > minima ? base : minima]))!.f;
 }
 
@@ -91,7 +168,9 @@ export async function despacharAvisosTurno(): Promise<void> {
     if (hora < t.aviso_desde || (t.hora_fin && t.hora_fin > t.aviso_desde && hora >= t.hora_fin)) continue;
     const nuevo = await uno('INSERT INTO core.aviso_turno_enviado (turno, dia) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING turno', [t.codigo, dia]);
     if (!nuevo) continue;
-    const fecha = (await fechaEntregaSugerida(0, t.codigo)).split('-').reverse().join('/');
+    const f = (await franjasEntrega({ todas: true })).find((x) => x.codigo === t.codigo);
+    if (!f) continue;
+    const fecha = f.fecha.split('-').reverse().join('/');
     const clientes = await q<{ id: string }>(`SELECT id FROM core.usuario WHERE cliente_id IS NOT NULL AND estado = 'ACTIVO'`);
     await notificar(clientes.map((u) => ({ usuarioId: u.id })), { tipo: 'pedido', titulo: `Haz tu pedido para la ${t.entrega.toLowerCase()} del ${fecha}`,
       cuerpo: `Ya puedes pedir. Se recibe hasta que Producción cierre el turno ${t.nombre.toLowerCase()}; después pasa al día siguiente.`, ruta: '/catalogo' });
@@ -100,7 +179,7 @@ export async function despacharAvisosTurno(): Promise<void> {
 
 /** Turno elegido para la entrega: activo y ofrecido al cliente (tiene franja de entrega). */
 async function turnoEntrega(c: Cliente, codigo: string) {
-  const t = (await c.query<{ codigo: string; nombre: string }>('SELECT codigo, nombre FROM core.turno_produccion WHERE codigo = $1 AND activo AND entrega IS NOT NULL', [codigo])).rows[0];
+  const t = (await c.query<{ codigo: string; nombre: string; entrega: string }>('SELECT codigo, nombre, entrega FROM core.turno_produccion WHERE codigo = $1 AND activo AND entrega IS NOT NULL', [codigo])).rows[0];
   if (!t) throw Object.assign(new Error('Ese turno de entrega no existe o está inactivo.'), { status: 422 });
   return t;
 }
@@ -252,17 +331,10 @@ export async function rutasFlujo(app: FastifyInstance) {
 
   // Informe QA/UX: franjas de entrega (mañana, tarde) con la fecha que tendría un pedido hecho ahora y si toca avisar a los clientes
   // (desde «aviso desde» hasta el fin del turno; al cerrarlo Producción, la fecha pasa al día siguiente).
-  app.get('/pedidos/turnos', { preHandler: autenticar }, async () => {
-    const ahora = hoyMasDias(0).slice(11, 16);
-    const ts = await q<{ codigo: string; nombre: string; entrega: string; dia_anterior: boolean; hora_inicio: string | null; hora_fin: string | null; aviso_desde: string | null }>(
-      'SELECT codigo, nombre, entrega, dia_anterior, hora_inicio, hora_fin, aviso_desde FROM core.turno_produccion WHERE activo AND entrega IS NOT NULL ORDER BY orden, codigo');
-    return Promise.all(ts.map(async (t) => {
-      const desde = t.aviso_desde, hasta = t.hora_fin;
-      const aviso = !!desde && !!hasta && (desde <= hasta ? ahora >= desde && ahora < hasta : ahora >= desde || ahora < hasta);
-      return { codigo: t.codigo, nombre: t.nombre, entrega: t.entrega, diaAnterior: t.dia_anterior, horaInicio: t.hora_inicio, horaFin: t.hora_fin, avisoDesde: desde,
-        fecha: await fechaEntregaSugerida(0, t.codigo), aviso };
-    }));
-  });
+  // Informe QA #02 (casos 02 y 04): franjas en orden cronológico — antes del corte del día: tarde de hoy, mañana y tarde de mañana;
+  // cerrado un turno, su franja desaparece. Cada franja trae su fecha (el cliente la envía con el turno).
+  app.get('/pedidos/turnos', { preHandler: autenticar }, async () =>
+    (await franjasEntrega()).map((f) => ({ codigo: f.codigo, nombre: f.nombre, entrega: f.entrega, fecha: f.fecha })));
 
   /* --------------------------------------------------------------- pedidos */
   const NuevoPedido = z.object({
@@ -315,7 +387,16 @@ export async function rutasFlujo(app: FastifyInstance) {
         // Oferta y pedido regular van separados: la oferta sale del stock (sin producción) y se cobra aparte.
         const regulares = lineas.filter((l) => !l.promocionId), ofertas = lineas.filter((l) => l.promocionId);
         const turno = d.turno && regulares.length ? await turnoEntrega(c, d.turno) : null;
-        const fechaEntrega = fechaPedida ?? await fechaEntregaSugerida(regulares.length ? horas : 0, turno?.codigo ?? null);
+        let fechaEntrega: string;
+        if (fechaPedida) fechaEntrega = fechaPedida;
+        else if (turno && yo?.cliente_id && d.fechaEntrega) {
+          // La franja que eligió el cliente: debe seguir abierta y respetar la anticipación de sus productos.
+          const libres = await franjasEntrega({ todas: true, minima: hoyMasDias(horas * 3_600_000).slice(0, 10) });
+          if (!libres.some((f) => f.codigo === turno.codigo && f.fecha === d.fechaEntrega)) {
+            throw Object.assign(new Error(`La entrega de la ${turno.entrega.toLowerCase()} del ${d.fechaEntrega.split('-').reverse().join('/')} ya no está disponible: elige otra.`), { status: 409 });
+          }
+          fechaEntrega = d.fechaEntrega;
+        } else fechaEntrega = await fechaEntregaSugerida(regulares.length ? horas : 0, turno?.codigo ?? null);
         // El personal fija la fecha: si Producción ya cerró ese turno de esa fecha, el pedido no entraría a ninguna hoja.
         if (fechaPedida && turno && (await c.query<{ f: string }>('SELECT core.entrega_libre($1::date, $2)::text f', [fechaPedida, turno.codigo])).rows[0].f !== fechaPedida) {
           throw Object.assign(new Error(`Producción ya cerró el turno ${turno.nombre.toLowerCase()} del ${fechaPedida.split('-').reverse().join('/')}: elige otra fecha o turno.`), { status: 409 });

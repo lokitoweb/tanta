@@ -185,10 +185,13 @@ class _PedidosState extends State<Pedidos> {
   /// Entregar y cobrar: lo que paga en el momento entra por Cobranza; lo que falta queda como deuda.
   Future<void> _entregar(Map<String, dynamic> p) async {
     final debe = p['porCobrar'] == null ? _n(p['total']) : _n(p['porCobrar']);
-    final cobro = await mostrarHojaCobro(context, cliente: '${p['cliente']}', detalle: '${p['codigo']}', debe: debe, alEntregar: true, plazoPago: p['plazoPago'] as Map?);
+    // Informe QA #02, caso 07: si ya está pagado (debe S/ 0.00) no se pide cobro ni se ofrece dejarlo como deuda.
+    final cobro = debe <= 0.009 ? await _entregaPagada(p)
+        : await mostrarHojaCobro(context, cliente: '${p['cliente']}', detalle: '${p['codigo']}', debe: debe, alEntregar: true, plazoPago: p['plazoPago'] as Map?);
     if (cobro == null || !mounted) return;
     final queda = debe - cobro.monto;
-    final resumen = cobro.pagos.isEmpty ? 'queda ${dinero(debe)} por cobrar' : 'cobrado ${dinero(cobro.monto)}${queda > 0.009 ? ' · queda ${dinero(queda)}' : ' · saldado'}';
+    final resumen = debe <= 0.009 ? 'pedido pagado'
+        : cobro.pagos.isEmpty ? 'queda ${dinero(debe)} por cobrar' : 'cobrado ${dinero(cobro.monto)}${queda > 0.009 ? ' · queda ${dinero(queda)}' : ' · saldado'}';
     setState(() => _ocupado = '${p['codigo']}');
     try {
       final r = await Api.instancia.entregarPedido('${p['codigo']}', pagos: cobro.pagos, observaciones: cobro.nota, voucher: cobro.pagos.isEmpty ? null : cobro.voucher, pagaEl: cobro.pagaEl);
@@ -209,6 +212,36 @@ class _PedidosState extends State<Pedidos> {
     } finally {
       if (mounted) setState(() => _ocupado = null);
     }
+  }
+
+  /// Entrega de un pedido ya pagado: aviso «Pedido pagado · Saldo S/ 0.00», nota opcional y un solo botón.
+  Future<Cobro?> _entregaPagada(Map<String, dynamic> p) {
+    final nota = TextEditingController();
+    return showModalBottomSheet<Cobro>(context: context, isScrollControlled: true, useSafeArea: true, builder: (ctx) => Padding(
+      padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom + MediaQuery.of(ctx).viewPadding.bottom),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: Text('Confirmar entrega', style: Theme.of(ctx).textTheme.titleLarge)),
+          IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close), tooltip: 'Cerrar'),
+        ]),
+        Text('${p['cliente']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+        Text('${p['codigo']}', style: const TextStyle(fontSize: 12.5, color: TantaColors.textMuted)),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: TantaColors.stateOk.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+          child: const Row(children: [
+            Icon(Icons.check_circle, color: TantaColors.stateOk),
+            SizedBox(width: 8),
+            Expanded(child: Text('Pedido pagado · Saldo S/ 0.00', style: TextStyle(fontWeight: FontWeight.w700, color: TantaColors.stateOk))),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        TextField(controller: nota, maxLength: 200, decoration: const InputDecoration(labelText: 'Nota de la entrega (opcional)', hintText: 'Quién recibió, hora…')),
+        const SizedBox(height: 8),
+        FilledButton(onPressed: () => Navigator.pop(ctx, Cobro(const [], nota.text.trim())), child: const Text('Confirmar entrega')),
+      ]),
+    ));
   }
 
   /// Pago adelantado (Confirmado a Listo): el estado no cambia; al despachar solo se debe lo que falte.
@@ -378,7 +411,8 @@ class _PedidosState extends State<Pedidos> {
           if (estado == 'REGISTRADO') accion(ctx, p['esOferta'] == true ? 'Confirmar · sale del stock' : 'Confirmar', () => _cambiar(p, 'CONFIRMADO'), principal: true),
           if ((estado == 'CONFIRMADO' || estado == 'EN_PRODUCCION') && _alcanzaStock(p)) accion(ctx, 'Completar con stock', () => _cambiar(p, 'LISTO')),
           if (estado == 'LISTO' && vende) accion(ctx, 'Despachar', () => _despachar(p), principal: true),
-          if (estado == 'DESPACHADO' && Api.instancia.puede('cobranza.registrar')) accion(ctx, 'Entregar y cobrar', () => _entregar(p), principal: true),
+          if (estado == 'DESPACHADO' && Api.instancia.puede('cobranza.registrar'))
+            accion(ctx, porCobrar != null && porCobrar <= 0.009 ? 'Confirmar entrega' : 'Entregar y cobrar', () => _entregar(p), principal: true),
           if (['CONFIRMADO', 'EN_PRODUCCION', 'LISTO'].contains(estado) && Api.instancia.puede('cobranza.registrar') && _n(p['pagado']) < _n(p['total']) - 0.009)
             accion(ctx, 'Cobrar', () => _cobrarAdelanto(p)),
           if (estado == 'REGISTRADO' || estado == 'CONFIRMADO') accion(ctx, 'Corregir pedido', () => _corregir(p)),

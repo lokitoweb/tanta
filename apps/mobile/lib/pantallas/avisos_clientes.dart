@@ -17,6 +17,8 @@ class _AvisosClientesState extends State<AvisosClientes> {
   Map<String, dynamic>? _datos;
   String? _error;
   bool _todos = true;
+  // Informe QA #02, caso 03: recordatorio a los clientes asignados que aún no pidieron para una franja («TURNO|fecha»).
+  String? _sinPedido;
   bool _enviando = false;
 
   @override
@@ -46,12 +48,23 @@ class _AvisosClientesState extends State<AvisosClientes> {
   List<Map<String, dynamic>> get _clientes => (_datos?['clientes'] as List? ?? const []).cast<Map<String, dynamic>>();
   List<Map<String, dynamic>> get _historial => (_datos?['historial'] as List? ?? const []).cast<Map<String, dynamic>>();
   int get _conApp => _clientes.where((c) => (c['cuentas'] as num) > 0).length;
-  int get _destinos => _todos ? _conApp : _elegidos.length;
+  List<Map<String, dynamic>> get _franjas => (_datos?['franjas'] as List? ?? const []).cast<Map<String, dynamic>>();
+  Map<String, dynamic>? get _franja => _franjas.where((f) => '${f['codigo']}|${f['fecha']}' == _sinPedido).firstOrNull;
+  bool _pidio(Map<String, dynamic> c, Map<String, dynamic> f) => ((c['pedidos'] as List?) ?? const []).any((x) {
+        final p = '$x'.split('|');
+        return p.length == 2 && p[1] == f['fecha'] && (p[0].isEmpty || p[0] == f['codigo']);
+      });
+  List<Map<String, dynamic>> get _faltan {
+    final f = _franja;
+    if (f == null) return const [];
+    return _clientes.where((c) => (c['cuentas'] as num) > 0 && c['mio'] != false && !_pidio(c, f)).toList();
+  }
+  int get _destinos => _franja != null ? _faltan.length : _todos ? _conApp : _elegidos.length;
 
   String? get _problema {
     if (_titulo.text.trim().length < 3) return 'Escribe un título';
     if (_cuerpo.text.trim().length < 5) return 'Escribe el mensaje';
-    if (_destinos == 0) return _todos ? 'Ningún cliente tiene cuenta en la app' : 'Elige al menos un cliente';
+    if (_destinos == 0) return _franja != null ? 'Todos tus clientes ya pidieron' : _todos ? 'Ningún cliente tiene cuenta en la app' : 'Elige al menos un cliente';
     return null;
   }
 
@@ -73,11 +86,13 @@ class _AvisosClientesState extends State<AvisosClientes> {
     final aviso = ScaffoldMessenger.of(context);
     setState(() => _enviando = true);
     try {
-      final r = await Api.instancia.enviarAvisoClientes(_titulo.text.trim(), _cuerpo.text.trim(), _todos, _elegidos.toList());
+      final r = await Api.instancia.enviarAvisoClientes(_titulo.text.trim(), _cuerpo.text.trim(), _todos && _franja == null,
+          _franja != null ? _faltan.map((c) => '${c['id']}').toList() : _elegidos.toList());
       aviso.showSnackBar(SnackBar(content: Text('Aviso enviado a ${r['clientes']} cliente(s)'), backgroundColor: TantaColors.stateOk));
       _titulo.clear();
       _cuerpo.clear();
       _elegidos.clear();
+      _sinPedido = null;
       await _cargar();
     } on ApiException catch (e) {
       aviso.showSnackBar(SnackBar(content: Text(e.mensaje), backgroundColor: TantaColors.stateDanger));
@@ -110,15 +125,39 @@ class _AvisosClientesState extends State<AvisosClientes> {
                         TextField(controller: _cuerpo, maxLength: 300, minLines: 3, maxLines: 5, onChanged: (_) => setState(() {}),
                             decoration: const InputDecoration(labelText: 'Mensaje')),
                         const SizedBox(height: 8),
-                        SegmentedButton<bool>(
+                        SegmentedButton<String>(
                           segments: [
-                            ButtonSegment(value: true, label: Text('Todos ($_conApp)')),
-                            const ButtonSegment(value: false, label: Text('Elegir')),
+                            ButtonSegment(value: 'todos', label: Text('Todos ($_conApp)')),
+                            const ButtonSegment(value: 'elegir', label: Text('Elegir')),
+                            if (_franjas.isNotEmpty) const ButtonSegment(value: 'sin', label: Text('Sin pedido')),
                           ],
-                          selected: {_todos},
-                          onSelectionChanged: (s) => setState(() => _todos = s.first),
+                          selected: {_sinPedido != null ? 'sin' : _todos ? 'todos' : 'elegir'},
+                          onSelectionChanged: (s) => setState(() {
+                            if (s.first == 'sin') {
+                              final f = _franjas.first;
+                              _sinPedido = '${f['codigo']}|${f['fecha']}';
+                              if (_titulo.text.isEmpty && _cuerpo.text.isEmpty) {
+                                _titulo.text = 'Haz tu pedido para la ${'${f['entrega']}'.toLowerCase()} del ${fechaCorta('${f['fecha']}')}';
+                                _cuerpo.text = 'Aún no recibimos tu pedido. Hazlo desde la app antes de que Producción cierre el turno.';
+                              }
+                            } else {
+                              _sinPedido = null;
+                              _todos = s.first == 'todos';
+                            }
+                          }),
                         ),
-                        if (!_todos)
+                        if (_franja != null) ...[
+                          const SizedBox(height: 8),
+                          Wrap(spacing: 8, runSpacing: 8, children: [
+                            for (final f in _franjas)
+                              ChoiceChip(label: Text('${f['entrega']} del ${fechaCorta('${f['fecha']}')}'), selected: _sinPedido == '${f['codigo']}|${f['fecha']}',
+                                  onSelected: (_) => setState(() => _sinPedido = '${f['codigo']}|${f['fecha']}')),
+                          ]),
+                          const SizedBox(height: 6),
+                          if (_faltan.isEmpty) const Text('Todos tus clientes con app ya pidieron para esa entrega.', style: TextStyle(fontSize: 12.5, color: TantaColors.textMuted))
+                          else for (final c in _faltan) Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text('· ${c['nombre']}')),
+                        ],
+                        if (!_todos && _franja == null)
                           for (final c in _clientes)
                             CheckboxListTile(
                               contentPadding: EdgeInsets.zero,

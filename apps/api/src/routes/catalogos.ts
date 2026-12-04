@@ -163,7 +163,8 @@ export async function rutasCatalogos(app: FastifyInstance) {
   app.get('/catalogos', { preHandler: autenticar }, async (req) => {
     const cat = await leerCatalogos();
     // El número de cuenta bancaria de la empresa no es para cualquier sesión (los clientes también leen esto).
-    if (req.usuario!.permisos.has('caja.grande.ver')) return cat;
+    // Informe QA #02, caso 03: quien cobra ve a qué cuenta llega cada medio («Yape · Panadería Tanta · N.° …»).
+    if (req.usuario!.permisos.has('caja.grande.ver') || req.usuario!.permisos.has('cobranza.registrar')) return cat;
     return { ...cat, cuentasCaja: cat.cuentasCaja.map(({ numero: _n, banco: _b, ...k }) => k) };
   });
 

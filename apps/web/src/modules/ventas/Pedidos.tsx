@@ -129,10 +129,12 @@ export function Pedidos() {
     return `${p.codigo} · recibo ${r.numero} · ${r.falta > 0.009 ? `falta ${money(r.falta)}` : 'Pagado'}`;
   });
   const revisionEntrega = sel && entrega ? revisar(entrega.lineas, debeEntrega(sel)) : null;
+  const pagadoYa = (p: Pedido) => debeEntrega(p) <= 0.009;
   const entregar = (p: Pedido, conPago: boolean) => accion(async () => {
     const pagos = conPago && entrega ? aPagos(entrega.lineas) : [];
     const r = await api<{ recibo: { numero: string } | null; quedaPorCobrar: number }>(`/pedidos/${p.codigo}/estado`, {
       method: 'PATCH', body: { estado: 'ENTREGADO', motivo: '', observaciones: entrega?.nota.trim() ?? '', pagos, voucher: pagos.length ? entrega?.voucher ?? null : null, pagaEl: entrega?.pagaEl || null } });
+    if (pagadoYa(p)) return `${p.codigo} entregado · pedido pagado`;
     return `${p.codigo} entregado${r.recibo ? ` · recibo ${r.recibo.numero} (${pagos.map((x) => `${nombreMedio(x.medio).toLowerCase()} ${money(x.monto)}`).join(' + ')})` : ' · sin pago'}${r.quedaPorCobrar > 0.009 ? ` · queda ${money(r.quedaPorCobrar)} por cobrar en Cobranza${entrega?.pagaEl ? `, paga el ${entrega.pagaEl.split('-').reverse().join('/')}` : ''}` : ' · saldado'}`;
   });
 
@@ -232,8 +234,9 @@ export function Pedidos() {
           {sel.estado === 'REGISTRADO' && <Boton onClick={() => setMotivo({ destino: 'RECHAZADO', texto: '' })} disabled={ocupado}>Rechazar</Boton>}
           {['CONFIRMADO', 'EN_PRODUCCION', 'LISTO'].includes(sel.estado) && <Boton onClick={() => setMotivo({ destino: 'CANCELADO', texto: '' })} disabled={ocupado}>Anular pedido</Boton>}
           {COMPLETABLE.includes(sel.estado) && alcanzaStock(sel) && <Boton onClick={() => void avanzar(sel, 'LISTO')} disabled={ocupado} title="Hay pan libre en el almacén: se aparta y el pedido queda listo sin esperar la hoja">Completar con stock</Boton>}
-          {sel.estado === 'DESPACHADO' && !entrega && <Boton variant="primary" onClick={() => setEntrega({ lineas: [lineaNueva(debeEntrega(sel))], nota: '', voucher: null, pagaEl: sel.plazoPago ? enDias(sel.plazoPago.propuesto) : '' })} disabled={ocupado}>Entregar y cobrar</Boton>}
-          {sel.estado === 'DESPACHADO' && entrega && <>
+          {sel.estado === 'DESPACHADO' && !entrega && <Boton variant="primary" onClick={() => setEntrega({ lineas: pagadoYa(sel) ? [] : [lineaNueva(debeEntrega(sel))], nota: '', voucher: null, pagaEl: sel.plazoPago && !pagadoYa(sel) ? enDias(sel.plazoPago.propuesto) : '' })} disabled={ocupado}>{pagadoYa(sel) ? 'Confirmar entrega' : 'Entregar y cobrar'}</Boton>}
+          {sel.estado === 'DESPACHADO' && entrega && pagadoYa(sel) && <Boton variant="primary" onClick={() => void entregar(sel, false)} disabled={ocupado}>Confirmar entrega</Boton>}
+          {sel.estado === 'DESPACHADO' && entrega && !pagadoYa(sel) && <>
             <Boton onClick={() => void entregar(sel, false)} disabled={ocupado}>No pagó: dejar como deuda</Boton>
             {puede('cobranza.registrar') && <Boton variant="primary" onClick={() => void entregar(sel, true)} disabled={ocupado || !!revisionEntrega?.problema}>Entregar y cobrar {money(revisionEntrega?.suma ?? 0)}</Boton>}
           </>}
@@ -292,7 +295,14 @@ export function Pedidos() {
                 <LineasPago lineas={adelanto.lineas} onChange={(lineas) => setAdelanto({ ...adelanto, lineas })} debe={falta(sel)} />
               </div>
             )}
-            {sel.estado === 'DESPACHADO' && entrega && (
+            {sel.estado === 'DESPACHADO' && entrega && pagadoYa(sel) && (
+              <div className="form form--dialogo">
+                <div className="aviso aviso--ok" role="status"><span className="aviso__icono">✓</span><div><p><b>Pedido pagado · Saldo S/ 0.00</b></p></div></div>
+                <label className="field"><span className="field__label">Nota de la entrega (opcional)</span>
+                  <input className="field__input" maxLength={200} placeholder="Quién recibió, hora…" value={entrega.nota} onChange={(e) => setEntrega({ ...entrega, nota: e.target.value })} /></label>
+              </div>
+            )}
+            {sel.estado === 'DESPACHADO' && entrega && !pagadoYa(sel) && (
               <div className="form form--2col form--dialogo">
                 <p className="dialogo__nota field--ancho">Debe {money(debeEntrega(sel))}. Registra lo que pagó al recibir; lo que falte queda como deuda en Cobranza.</p>
                 {puede('cobranza.registrar') && <ComprobanteInput valor={entrega.voucher} onChange={(voucher) => setEntrega({ ...entrega, voucher })} onError={(texto) => setAviso({ tono: 'danger', texto })} />}

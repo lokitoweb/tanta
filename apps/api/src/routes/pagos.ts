@@ -323,7 +323,8 @@ export async function rutasPagosCostos(app: FastifyInstance) {
         const medio = await medioPago(c, d.medio, 'compras');
         if (d.tipoGasto && !(await c.query('SELECT 1 FROM core.tipo_gasto WHERE codigo = $1 AND activo', [d.tipoGasto])).rowCount) throw fallo(422, 'El tipo de gasto no existe o está inactivo.');
         exigirOperacion(medio, d.nroOperacion);
-        if (d.caja === 'CHICA' && !medio.caja_chica) throw fallo(422, `La caja chica no paga con ${medio.nombre.toLowerCase()}.`);
+        // Informe QA #02, caso 01: desde la caja chica se paga en efectivo o con un medio con n.° de operación (Yape, Plin, transferencia).
+        if (d.caja === 'CHICA' && !medio.caja_chica && !medio.requiere_operacion) throw fallo(422, `La caja chica no paga con ${medio.nombre.toLowerCase()}.`);
         let concepto = d.concepto;
         if (d.costoIndirectoId) {
           const k = (await c.query<{ concepto: string }>('SELECT concepto FROM core.costo_indirecto WHERE id = $1', [d.costoIndirectoId])).rows[0];
@@ -334,9 +335,11 @@ export async function rutasPagosCostos(app: FastifyInstance) {
         let cuenta: string | null = null;
         if (d.caja === 'CHICA') {
           const a = await aperturaPara(c, req.usuario!, d.aperturaCodigo);
-          const disponible = await saldoCaja(c, a.id);
-          if (d.monto > disponible + 0.005) throw fallo(422, `La caja chica ${a.codigo} solo tiene S/ ${disponible.toFixed(2)} disponibles.`);
           aperturaId = a.id;
+          if (medio.caja_chica) {
+            const disponible = await saldoCaja(c, a.id);
+            if (d.monto > disponible + 0.005) throw fallo(422, `La caja chica ${a.codigo} solo tiene S/ ${disponible.toFixed(2)} disponibles.`);
+          } else cuenta = cuentaDeSalida(d, medio); // Yape, Plin, transferencia: sale de su cuenta; no del efectivo de la caja.
         } else cuenta = cuentaDeSalida(d, medio);
         const cod = `PGC-${String(num((await c.query<{ n: string }>(`SELECT coalesce(max(substring(codigo from 5)::int), 0) + 1 n FROM core.pago_costo WHERE codigo ~ '^PGC-[0-9]+$'`)).rows[0].n)).padStart(6, '0')}`;
         const pago = (await c.query<{ id: string }>(`INSERT INTO core.pago_costo (codigo, costo_indirecto_id, concepto, fecha_operacion, periodo_mes, periodo_anio, monto, caja, apertura_id,

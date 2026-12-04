@@ -19,6 +19,10 @@ class _GastosState extends State<Gastos> {
   final _glosa = TextEditingController();
   final _monto = TextEditingController();
   final _autorizado = TextEditingController();
+  final _operacion = TextEditingController();
+  // Informe QA #02, caso 01: efectivo (de la caja) o un medio con n.° de operación (Yape, Plin, transferencia…).
+  final _medios = mediosPago('enCompras').where((m) => m['esCredito'] != true && (m['cajaChica'] == true || m['requiereOperacion'] == true)).toList();
+  String? _medio;
   final _tipos = tiposGasto();
   final _documentos = tiposDocumento();
   String? _tipo, _documento, _imagen;
@@ -33,7 +37,7 @@ class _GastosState extends State<Gastos> {
 
   @override
   void dispose() {
-    for (final c in [_serie, _numero, _glosa, _monto, _autorizado]) { c.dispose(); }
+    for (final c in [_serie, _numero, _glosa, _monto, _autorizado, _operacion]) { c.dispose(); }
     super.dispose();
   }
 
@@ -47,22 +51,22 @@ class _GastosState extends State<Gastos> {
   }
 
   double get _valor => double.tryParse(_monto.text.replaceAll(',', '.')) ?? 0;
-  bool get _valido => _tipo != null && _glosa.text.trim().length >= 2 && _valor > 0 && _autorizado.text.trim().length >= 2;
+  bool get _valido => _tipo != null && _glosa.text.trim().length >= 2 && _valor > 0 && _autorizado.text.trim().length >= 2 && _medio != null
+      && (!requiereOperacion(_medio!) || _operacion.text.trim().length >= 3);
 
   Future<void> _guardar() async {
     final aviso = ScaffoldMessenger.of(context);
     final hoy = DateTime.now().toIso8601String().substring(0, 10);
-    final medio = mediosPago('cajaChica').firstOrNull?['codigo'];
     setState(() => _enviando = true);
     try {
       final r = await Api.instancia.registrarGasto({
         'concepto': _glosa.text.trim(), 'fechaOperacion': hoy, 'periodoMes': int.parse(hoy.substring(5, 7)), 'periodoAnio': int.parse(hoy.substring(0, 4)),
-        'monto': _valor, 'caja': 'CHICA', 'medio': medio ?? 'EFECTIVO', 'tipoGasto': _tipo, 'docTipo': _documento, 'docSerie': _serie.text.trim(),
+        'monto': _valor, 'caja': 'CHICA', 'medio': _medio, 'nroOperacion': _operacion.text.trim(), 'tipoGasto': _tipo, 'docTipo': _documento, 'docSerie': _serie.text.trim(),
         'docNumero': _numero.text.trim(), 'autorizadoPor': _autorizado.text.trim(), 'comprobante': _imagen,
       });
       aviso.showSnackBar(SnackBar(content: Text('Gasto ${r['codigo']} registrado'), backgroundColor: TantaColors.stateOk));
-      for (final c in [_serie, _numero, _glosa, _monto, _autorizado]) { c.clear(); }
-      setState(() { _tipo = null; _documento = null; _imagen = null; });
+      for (final c in [_serie, _numero, _glosa, _monto, _autorizado, _operacion]) { c.clear(); }
+      setState(() { _tipo = null; _documento = null; _imagen = null; _medio = null; });
       await _cargar();
     } on ApiException catch (e) {
       aviso.showSnackBar(SnackBar(content: Text(e.mensaje), backgroundColor: TantaColors.stateDanger));
@@ -101,6 +105,17 @@ class _GastosState extends State<Gastos> {
             TextField(controller: _monto, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Monto', prefixText: 'S/ ')),
             const SizedBox(height: 10),
             TextField(controller: _autorizado, maxLength: 80, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Autorizado por', counterText: '')),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              key: ValueKey('medio$_medio'), initialValue: _medio, isExpanded: true,
+              decoration: InputDecoration(labelText: 'Medio de pago', helperText: _medio == null ? null : medioPago(_medio!)?['cajaChica'] == true ? 'Sale del efectivo de la caja chica' : 'Sale de su cuenta; no descuenta el efectivo de la caja'),
+              items: [for (final m in _medios) DropdownMenuItem(value: '${m['codigo']}', child: Text('${m['nombre']}'))],
+              onChanged: (v) => setState(() => _medio = v),
+            ),
+            if (_medio != null && requiereOperacion(_medio!)) ...[
+              const SizedBox(height: 10),
+              TextField(controller: _operacion, maxLength: 60, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'N.° de operación', counterText: '')),
+            ],
             const SizedBox(height: 6),
             BotonVoucher(valor: _imagen, texto: 'Adjuntar imagen', onCambio: (v) => setState(() => _imagen = v)),
             const SizedBox(height: 8),

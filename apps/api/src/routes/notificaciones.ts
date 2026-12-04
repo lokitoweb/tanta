@@ -4,6 +4,8 @@ import { q, tx, num } from '../db.js';
 import { autenticar, exigir, error } from '../seguridad.js';
 import { auditar } from '../auditoria.js';
 import { emitirEvento, enviarPush } from './sistema.js';
+import { clienteVisible, vendedorDe } from '../cartera.js';
+import { franjasEntrega } from './flujo.js';
 
 /**
  * Centro de notificaciones (INF-TEC-001 A11) y avisos por área. Cada aviso se guarda para el usuario
@@ -82,13 +84,20 @@ export async function rutasNotificaciones(app: FastifyInstance) {
   // Promociones y comunicados: clientes activos con cuántas cuentas de la app tienen, y lo ya enviado.
   app.get('/avisos-clientes', { preHandler: autenticar }, async (req, reply) => {
     if (!exigir(req, reply, 'clientes.avisar')) return;
-    const clientes = await q<Record<string, string>>(`SELECT c.id, c.nombre,
-        (SELECT count(*) FROM core.usuario u WHERE u.cliente_id = c.id AND u.estado = 'ACTIVO') cuentas
-      FROM core.cliente c WHERE c.estado = 'ACTIVO' ORDER BY c.nombre`);
+    // Informe QA #02, caso 03: el vendedor ve su cartera; «mio» = asignado a él (o todos, si ve todos los pedidos).
+    // «pedidos»: franjas (turno|fecha) que ya tienen pedido vigente, para filtrar a quienes aún no pidieron.
+    const v = vendedorDe(req.usuario!);
+    const clientes = await q<Record<string, string>>(`SELECT c.id, c.nombre, ($1::uuid IS NULL OR c.vendedor_id = $1::uuid) mio,
+        (SELECT count(*) FROM core.usuario u WHERE u.cliente_id = c.id AND u.estado = 'ACTIVO') cuentas,
+        (SELECT coalesce(json_agg(coalesce(p.turno, '') || '|' || p.fecha_entrega::text), '[]') FROM core.pedido p
+          WHERE p.cliente_id = c.id AND p.fecha_entrega >= core.hoy_lima() AND p.estado NOT IN ('CANCELADO', 'RECHAZADO') AND NOT p.es_oferta) pedidos
+      FROM core.cliente c WHERE c.estado = 'ACTIVO' AND ${clienteVisible('c', '$1')} ORDER BY c.nombre`, [v]);
+    const franjas = (await franjasEntrega()).map((f) => ({ codigo: f.codigo, nombre: f.nombre, entrega: f.entrega, fecha: f.fecha }));
     const historial = await q<Record<string, string>>(`SELECT a.id, a.titulo, a.cuerpo, a.todos, a.clientes, a.usuarios, u.nombre enviado_por, a.creado_en::text fecha
       FROM core.aviso_cliente a JOIN core.usuario u ON u.id = a.enviado_por ORDER BY a.creado_en DESC LIMIT 50`);
     return {
-      clientes: clientes.map((c) => ({ id: c.id, nombre: c.nombre, cuentas: num(c.cuentas) })),
+      franjas,
+      clientes: clientes.map((c) => ({ id: c.id, nombre: c.nombre, cuentas: num(c.cuentas), mio: Boolean(c.mio), pedidos: c.pedidos as unknown as string[] })),
       historial: historial.map((a) => ({ id: a.id, titulo: a.titulo, cuerpo: a.cuerpo, todos: Boolean(a.todos), clientes: num(a.clientes), usuarios: num(a.usuarios), enviadoPor: a.enviado_por, fecha: a.fecha })),
     };
   });
@@ -100,8 +109,9 @@ export async function rutasNotificaciones(app: FastifyInstance) {
     if (!p.success) return reply.code(422).send(error(422, 'DATOS_INVALIDOS', p.error.issues[0]?.message ?? 'Aviso inválido.'));
     const d = p.data;
     // Solo cuentas activas de clientes activos; los ids que no corresponden simplemente no reciben nada.
+    // El vendedor solo avisa a su cartera («todos» = todos los suyos).
     const cuentas = await q<{ id: string; cliente_id: string }>(`SELECT u.id, u.cliente_id FROM core.usuario u JOIN core.cliente c ON c.id = u.cliente_id
-      WHERE u.estado = 'ACTIVO' AND c.estado = 'ACTIVO' AND ($1 OR c.id = ANY($2::uuid[]))`, [d.todos, d.clienteIds]);
+      WHERE u.estado = 'ACTIVO' AND c.estado = 'ACTIVO' AND ($1 OR c.id = ANY($2::uuid[])) AND ${clienteVisible('c', '$3')}`, [d.todos, d.clienteIds, vendedorDe(req.usuario!)]);
     if (!cuentas.length) return reply.code(422).send(error(422, 'SIN_DESTINATARIOS', 'Ningún cliente elegido tiene cuenta en la app.'));
     const clientes = new Set(cuentas.map((c) => c.cliente_id)).size;
     const fila = await q<{ id: string }>(`INSERT INTO core.aviso_cliente (titulo, cuerpo, todos, clientes, usuarios, enviado_por) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,

@@ -119,7 +119,8 @@ class _HojaProduccionState extends State<HojaProduccion> {
     try {
       final h = await Api.instancia.hojaProduccion(_fecha, turno: _turnoActual(turnosProduccion()));
       final l = await Api.instancia.hojasProduccion();
-      if (mounted) setState(() { _hoja = h; _hojas = l.cast<Map<String, dynamic>>(); _error = null; });
+      // Informe QA #02, caso 06: sin elegir, la hoja abre en el turno que toca (tras cerrar el día pasa a la noche).
+      if (mounted) setState(() { _hoja = h; _hojas = l.cast<Map<String, dynamic>>(); _error = null; _turno ??= h['turno'] as String?; });
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.mensaje);
     } catch (_) {
@@ -153,6 +154,7 @@ class _HojaProduccionState extends State<HojaProduccion> {
     setState(() => _ocupado = true);
     try {
       final r = await Api.instancia.cerrarPedidosHoja('${h['fecha']}', turno: turno);
+      _turno = null;
       await _cargar();
       aviso.showSnackBar(SnackBar(content: Text('${r['codigo']}: pedidos en producción'), backgroundColor: TantaColors.stateOk));
     } on ApiException catch (e) {
@@ -199,6 +201,7 @@ class _HojaProduccionState extends State<HojaProduccion> {
                         child: FilledButton.icon(
                           onPressed: () async {
                             await Navigator.push(context, MaterialPageRoute(builder: (_) => DetalleHoja(codigo: '${x['codigo']}')));
+                            _turno = null;
                             _cargar();
                           },
                           icon: const Icon(Icons.local_fire_department_outlined, size: 18),
@@ -230,7 +233,10 @@ class _HojaProduccionState extends State<HojaProduccion> {
                       ),
                       if (Api.instancia.puede('produccion.planificar')) ...[
                         const SizedBox(height: 10),
-                        FilledButton(onPressed: filas.isEmpty || sinReceta.isNotEmpty || _ocupado ? null : _cerrarPedidos, child: const Text('Cerrar pedidos')),
+                        // Informe QA #02, caso 06: fuera de su horario el turno no se inicia (el servidor también lo valida).
+                        if (h['disponible'] != null) Padding(padding: const EdgeInsets.only(bottom: 6),
+                            child: Text('${h['disponible']}', style: const TextStyle(fontSize: 12.5, color: TantaColors.stateWarn, fontWeight: FontWeight.w600))),
+                        FilledButton(onPressed: filas.isEmpty || sinReceta.isNotEmpty || _ocupado || h['disponible'] != null ? null : _cerrarPedidos, child: const Text('Cerrar pedidos')),
                       ],
                     ])),
                     if (insumos.isNotEmpty) ...[

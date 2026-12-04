@@ -33,45 +33,89 @@ before(async () => {
 });
 
 const pedir = (turno, f = fecha) => api(ven, 'POST', '/pedidos', { clienteId, items: [{ productoId, cantidad: 3 }], fechaEntrega: f, ...(turno ? { turno } : {}) });
+const hoy = () => sql('SELECT core.hoy_lima()::text');
+const dias = (n) => sql(`SELECT (core.hoy_lima() + ${n})::text`);
 
-test('franjas de entrega: el catálogo trae mañana (noche, víspera) y tarde (día) con su horario', async () => {
+test('franjas (Informe QA #02, casos 02 y 04): en orden cronológico, mañana antes que tarde, hasta 1 a 1,5 días', async () => {
   const r = await api(ven, 'GET', '/pedidos/turnos');
   assert.equal(r.s, 200, JSON.stringify(r.b));
-  const noche = r.b.find((t) => t.codigo === 'NOCHE'), dia = r.b.find((t) => t.codigo === 'MANANA');
-  assert.deepEqual([noche.entrega, noche.diaAnterior, noche.avisoDesde, noche.horaFin], ['Mañana', true, '20:00', '06:00']);
-  assert.deepEqual([dia.entrega, dia.diaAnterior, dia.avisoDesde, dia.horaInicio, dia.horaFin], ['Tarde', false, '07:00', '06:00', '15:00']);
-  assert.equal(typeof noche.aviso, 'boolean');
+  const l = r.b.filter((x) => ['MANANA', 'NOCHE'].includes(x.codigo));
+  assert.ok(l.length >= 2, 'siempre al menos dos opciones: ' + JSON.stringify(l));
+  const clave = (x) => x.fecha + (x.codigo === 'NOCHE' ? '0' : '1');
+  assert.deepEqual(l.map(clave), [...l.map(clave)].sort(), 'orden cronológico: ' + JSON.stringify(l));
+  assert.ok(l.every((x) => x.fecha >= hoy() && x.fecha <= dias(2)), 'horizonte corto');
+  assert.ok(l.filter((x) => x.fecha > dias(1)).length <= 1, 'pasado mañana solo si hace falta para tener dos opciones');
+  const noche = l.find((x) => x.codigo === 'NOCHE');
+  if (noche) assert.equal(noche.entrega, 'Mañana');
 });
 
-test('cada hoja toma solo su turno; cerrado el turno noche no se aceptan más pedidos de ese turno y fecha', async () => {
-  const m = await pedir('NOCHE'), t = await pedir('MANANA');
-  assert.equal(m.s, 201, JSON.stringify(m.b));
-  assert.equal(t.s, 201, JSON.stringify(t.b));
-  assert.equal(m.b.turno, 'NOCHE');
-  assert.equal((await pedir('XX')).s, 422, 'turno inexistente');
+test('el cliente elige la franja (turno y fecha) y se valida que siga abierta', async () => {
+  const cli = await login('mfernandez');
+  const prod = sql(`SELECT p.id FROM core.producto p WHERE p.estado = 'ACTIVO' AND p.insumo_id IS NULL AND p.anticipacion_horas = 0 ORDER BY p.nombre LIMIT 1`);
+  const f = (await api(cli, 'GET', '/pedidos/turnos')).b[0];
+  const ok = await api(cli, 'POST', '/pedidos', { items: [{ productoId: prod, cantidad: 1 }], turno: f.codigo, fechaEntrega: f.fecha });
+  assert.equal(ok.s, 201, JSON.stringify(ok.b));
+  assert.deepEqual([ok.b.turno, ok.b.fechaEntrega], [f.codigo, f.fecha]);
+  const cerrada = await api(cli, 'POST', '/pedidos', { items: [{ productoId: prod, cantidad: 1 }], turno: f.codigo, fechaEntrega: dias(30) });
+  assert.equal(cerrada.s, 409, 'una franja fuera de las ofrecidas no se acepta');
+  sql(`UPDATE core.pedido SET estado = 'CANCELADO', motivo = 'Prueba' WHERE codigo = '${ok.b.codigo}'`);
+});
 
-  const hoja = await api(maestro, 'GET', `/produccion/hoja?fecha=${fecha}&turno=NOCHE`);
-  assert.equal(hoja.s, 200, JSON.stringify(hoja.b));
-  assert.equal(hoja.b.filas.find((f) => f.productoId === productoId)?.pedido, 3, 'la hoja noche solo suma el pedido de la mañana');
+test('cada hoja toma solo su turno y el corte de un turno no oculta los pendientes de otro (caso 05)', async () => {
+  // Turnos de prueba sin horario: el flujo no depende del reloj.
+  const tm = 'QM' + sufijo.slice(0, 4), tt = 'QT' + sufijo.slice(0, 4);
+  sql(`INSERT INTO core.turno_produccion (codigo, nombre, entrega, dia_anterior, orden) VALUES ('${tm}', 'Noche ${sufijo}', 'Mañana ${sufijo}', true, 97), ('${tt}', 'Día ${sufijo}', 'Tarde ${sufijo}', false, 96)`);
+  try {
+    const m = await pedir(tm), t = await pedir(tt);
+    assert.equal(m.s, 201, JSON.stringify(m.b));
+    assert.equal(t.s, 201, JSON.stringify(t.b));
+    assert.equal((await pedir('XX')).s, 422, 'turno inexistente');
 
-  const pend = await api(maestro, 'GET', '/produccion/pendientes');
-  assert.equal(pend.s, 200, JSON.stringify(pend.b));
-  assert.ok(pend.b.some((p) => p.codigo === t.b.codigo && p.produce === fecha), 'el de la tarde se produce el mismo día');
-  assert.ok(pend.b.some((p) => p.codigo === m.b.codigo), 'fecha lejana: también pendiente');
+    const hoja = await api(maestro, 'GET', `/produccion/hoja?fecha=${fecha}&turno=${tm}`);
+    assert.equal(hoja.s, 200, JSON.stringify(hoja.b));
+    assert.equal(hoja.b.filas.find((x) => x.productoId === productoId)?.pedido, 3, 'la hoja del turno solo suma su pedido');
 
-  const c = await api(maestro, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha, turno: 'NOCHE' });
-  assert.equal(c.s, 201, JSON.stringify(c.b));
-  assert.equal(sql(`SELECT estado FROM core.pedido WHERE codigo = '${m.b.codigo}'`), 'EN_PRODUCCION');
-  assert.equal(sql(`SELECT estado FROM core.pedido WHERE codigo = '${t.b.codigo}'`), 'CONFIRMADO', 'el de la tarde espera la hoja del día');
+    const pend = async () => (await api(maestro, 'GET', '/produccion/pendientes')).b;
+    let p = await pend();
+    assert.ok(p.some((x) => x.codigo === m.b.codigo) && p.some((x) => x.codigo === t.b.codigo), 'ambos en cola');
+    assert.ok(p.some((x) => x.codigo === t.b.codigo && x.produce === fecha), 'la tarde se produce el mismo día');
 
-  assert.equal((await pedir('NOCHE')).s, 409, 'turno noche de esa fecha ya cerrado');
-  assert.equal((await pedir('MANANA')).s, 201, 'el turno día de esa fecha sigue abierto');
-  assert.equal(sql(`SELECT core.entrega_libre('${fecha}'::date, 'NOCHE')::text`), sql(`SELECT ('${fecha}'::date + 1)::text`), 'el siguiente pedido de la mañana pasa al día siguiente');
-  assert.equal(sql(`SELECT core.entrega_libre('${fecha}'::date, 'MANANA')::text`), fecha);
+    const c = await api(maestro, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha, turno: tm });
+    assert.equal(c.s, 201, JSON.stringify(c.b));
+    assert.equal(sql(`SELECT estado FROM core.pedido WHERE codigo = '${m.b.codigo}'`), 'EN_PRODUCCION');
+    const nuevo = await pedir(tt, dias(1) > fecha ? dias(1) : sql(`SELECT ('${fecha}'::date + 1)::text`));
+    assert.equal(nuevo.s, 201, JSON.stringify(nuevo.b));
+    p = await pend();
+    assert.ok(p.some((x) => x.codigo === t.b.codigo), 'tras el corte del otro turno, el pedido en cola sigue visible');
+    assert.ok(p.some((x) => x.codigo === nuevo.b.codigo), 'y el nuevo también');
+    assert.ok(!p.some((x) => x.codigo === m.b.codigo), 'el que ya está en lote sale de la cola');
 
-  const d = await api(maestro, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha, turno: 'MANANA' });
-  assert.equal(d.s, 201, JSON.stringify(d.b));
-  assert.equal(sql(`SELECT estado FROM core.pedido WHERE codigo = '${t.b.codigo}'`), 'EN_PRODUCCION');
+    assert.equal((await pedir(tm)).s, 409, 'turno ya cerrado para esa fecha');
+    assert.equal(sql(`SELECT core.entrega_libre('${fecha}'::date, '${tm}')::text`), sql(`SELECT ('${fecha}'::date + 1)::text`), 'el siguiente pasa al día siguiente');
+    const d = await api(maestro, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha, turno: tt });
+    assert.equal(d.s, 201, JSON.stringify(d.b));
+  } finally {
+    sql(`UPDATE core.turno_produccion SET activo = false WHERE codigo IN ('${tm}', '${tt}')`);
+  }
+});
+
+test('horario (caso 06): un turno no se inicia antes de su hora ni para una fecha que no produce', async () => {
+  const h = Number(sql("SELECT to_char(now() AT TIME ZONE 'America/Lima', 'HH24')"));
+  const hh = (n) => String((h + n) % 24).padStart(2, '0') + ':00';
+  const th = 'QH' + sufijo.slice(0, 4);
+  sql(`INSERT INTO core.turno_produccion (codigo, nombre, entrega, hora_inicio, hora_fin, orden) VALUES ('${th}', 'Horario ${sufijo}', 'Hora ${sufijo}', '${hh(2)}', '${hh(3)}', 95)`);
+  try {
+    const hoja = (await api(maestro, 'GET', `/produccion/hoja?turno=${th}`)).b;
+    assert.match(hoja.disponible ?? '', /disponible a partir de las/, JSON.stringify(hoja));
+    const r = await api(maestro, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha: hoja.fecha, turno: th });
+    assert.equal(r.s, 409);
+    assert.match(r.b.detail, /disponible a partir de las/);
+    const otra = await api(maestro, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha: dias(40), turno: th });
+    assert.match(otra.b.detail, /produce ahora las entregas del/);
+    assert.ok(['MANANA', 'NOCHE', th].includes((await api(maestro, 'GET', '/produccion/hoja')).b.turnoSugerido), 'sugiere un turno activo');
+  } finally {
+    sql(`UPDATE core.turno_produccion SET activo = false WHERE codigo = '${th}'`);
+  }
 });
 
 test('aviso por push: al llegar la hora del turno sale una notificación a los clientes, una sola vez por día', async () => {
@@ -89,4 +133,16 @@ test('aviso por push: al llegar la hora del turno sale una notificación a los c
   } finally {
     sql(`UPDATE core.turno_produccion SET activo = false WHERE codigo = '${cod}'`);
   }
+});
+
+test('caso 03: el vendedor ve la cuenta de cada medio y la lista de avisos trae franjas y pedidos por cliente', async () => {
+  const cat = (await api(ven, 'GET', '/catalogos')).b;
+  assert.ok(cat.cuentasCaja.every((k) => 'numero' in k), 'quien cobra ve el número de la cuenta');
+  const cli = await login('mfernandez');
+  assert.ok((await api(cli, 'GET', '/catalogos')).b.cuentasCaja.every((k) => !('numero' in k)), 'el cliente no');
+  const adm = await login('lbermudez');
+  const r = await api(adm, 'GET', '/avisos-clientes');
+  assert.equal(r.s, 200, JSON.stringify(r.b));
+  assert.ok(Array.isArray(r.b.franjas) && r.b.franjas.length > 0);
+  assert.ok(r.b.clientes.every((c) => Array.isArray(c.pedidos) && typeof c.mio === 'boolean'));
 });

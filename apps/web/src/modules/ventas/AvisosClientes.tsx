@@ -5,12 +5,16 @@ import { api } from '@/core/api';
 import { Dialogo } from '@/ui/Dialogo';
 import { Boton, Buscador, Encabezado, Insignia, PilaEsqueleto, Tarjeta, TarjetaTitulo, Vacio } from '@/ui/primitives';
 
-interface ClienteAviso { id: string; nombre: string; cuentas: number }
+interface ClienteAviso { id: string; nombre: string; cuentas: number; mio?: boolean; pedidos?: string[] }
+interface Franja { codigo: string; nombre: string; entrega: string; fecha: string }
 interface Enviado { id: string; titulo: string; cuerpo: string; todos: boolean; clientes: number; usuarios: number; enviadoPor: string; fecha: string }
-interface Datos { clientes: ClienteAviso[]; historial: Enviado[] }
+interface Datos { clientes: ClienteAviso[]; historial: Enviado[]; franjas?: Franja[] }
 
 const fecha = (x: string) => new Date(x).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' });
 const VACIO = { titulo: '', cuerpo: '' };
+const dma = (f: string) => f.split('-').reverse().join('/');
+/** ¿Ya tiene pedido para esa franja? (un pedido sin turno cuenta para cualquier franja de su fecha) */
+const pidio = (c: ClienteAviso, f: Franja) => (c.pedidos ?? []).some((x) => { const [t, d] = x.split('|'); return d === f.fecha && (!t || t === f.codigo); });
 
 /** Promociones y comunicados a todos los clientes o a los elegidos. Llegan a quienes tienen cuenta en la app. */
 export function AvisosClientes() {
@@ -20,6 +24,8 @@ export function AvisosClientes() {
   const [cargaError, setCargaError] = useState<string | null>(null);
   const [form, setForm] = useState(VACIO);
   const [todos, setTodos] = useState(true);
+  // Informe QA #02, caso 03: recordatorio solo a los clientes asignados que aún no pidieron para la franja elegida.
+  const [sinPedido, setSinPedido] = useState('');
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [buscar, setBuscar] = useState('');
   const [confirmar, setConfirmar] = useState(false);
@@ -31,17 +37,19 @@ export function AvisosClientes() {
 
   const conApp = useMemo(() => (datos?.clientes ?? []).filter((c) => c.cuentas > 0), [datos]);
   const lista = (datos?.clientes ?? []).filter((c) => c.nombre.toLowerCase().includes(buscar.trim().toLowerCase()));
-  const destinos = todos ? conApp.length : elegidos.length;
+  const franja = datos?.franjas?.find((f) => `${f.codigo}|${f.fecha}` === sinPedido);
+  const faltan = franja ? conApp.filter((c) => c.mio !== false && !pidio(c, franja)) : [];
+  const destinos = franja ? faltan.length : todos ? conApp.length : elegidos.length;
   const sinApp = (datos?.clientes.length ?? 0) - conApp.length;
   const problema = form.titulo.trim().length < 3 ? 'Escribe un título.' : form.cuerpo.trim().length < 5 ? 'Escribe el mensaje.'
-    : destinos === 0 ? (todos ? 'Ningún cliente tiene cuenta en la app.' : 'Elige al menos un cliente.') : null;
+    : destinos === 0 ? (franja ? 'Todos tus clientes ya pidieron para esa entrega.' : todos ? 'Ningún cliente tiene cuenta en la app.' : 'Elige al menos un cliente.') : null;
   const alternar = (id: string) => setElegidos((e) => (e.includes(id) ? e.filter((x) => x !== id) : [...e, id]));
 
   const enviar = async () => {
     setEnviando(true);
     try {
-      const r = await api<{ clientes: number }>('/avisos-clientes', { method: 'POST', body: { titulo: form.titulo.trim(), cuerpo: form.cuerpo.trim(), todos, clienteIds: todos ? [] : elegidos } });
-      setForm(VACIO); setElegidos([]); setTodos(true);
+      const r = await api<{ clientes: number }>('/avisos-clientes', { method: 'POST', body: { titulo: form.titulo.trim(), cuerpo: form.cuerpo.trim(), todos: todos && !franja, clienteIds: franja ? faltan.map((c) => c.id) : todos ? [] : elegidos } });
+      setForm(VACIO); setElegidos([]); setTodos(true); setSinPedido('');
       setAviso({ tono: 'ok', texto: `Aviso enviado a ${r.clientes} cliente(s).` });
       await cargar();
     } catch (e) { setAviso({ tono: 'danger', texto: e instanceof Error ? e.message : 'No se pudo enviar.' }); }
@@ -80,10 +88,24 @@ export function AvisosClientes() {
                 <span className="field__ayuda">{form.cuerpo.length} de 300 caracteres</span></label>
               <fieldset className="avisos-destino">
                 <legend className="field__label">Para quién</legend>
-                <label><input type="radio" checked={todos} onChange={() => setTodos(true)} /> Todos los clientes con app ({conApp.length})</label>
-                <label><input type="radio" checked={!todos} onChange={() => setTodos(false)} /> Elegir clientes{!todos && elegidos.length > 0 ? ` (${elegidos.length})` : ''}</label>
+                <label><input type="radio" checked={todos && !sinPedido} onChange={() => { setTodos(true); setSinPedido(''); }} /> Todos los clientes con app ({conApp.length})</label>
+                <label><input type="radio" checked={!todos && !sinPedido} onChange={() => { setTodos(false); setSinPedido(''); }} /> Elegir clientes{!todos && elegidos.length > 0 ? ` (${elegidos.length})` : ''}</label>
+                {(datos?.franjas?.length ?? 0) > 0 && <label><input type="radio" checked={!!sinPedido} onChange={() => {
+                  const f = datos!.franjas![0];
+                  setSinPedido(`${f.codigo}|${f.fecha}`);
+                  if (!form.titulo && !form.cuerpo) setForm({ titulo: `Haz tu pedido para la ${f.entrega.toLowerCase()} del ${dma(f.fecha)}`, cuerpo: 'Aún no recibimos tu pedido. Hazlo desde la app antes de que Producción cierre el turno.' });
+                }} /> Clientes sin pedido</label>}
               </fieldset>
-              {!todos && (
+              {franja && (
+                <div className="avisos-clientes">
+                  <label className="field"><span className="field__label">Entrega</span>
+                    <select className="field__input" value={sinPedido} onChange={(e) => setSinPedido(e.target.value)}>
+                      {datos!.franjas!.map((f) => <option key={`${f.codigo}|${f.fecha}`} value={`${f.codigo}|${f.fecha}`}>{f.entrega} del {dma(f.fecha)}</option>)}</select></label>
+                  {faltan.length === 0 ? <span className="t-muted">Todos tus clientes con app ya pidieron para esa entrega.</span>
+                    : faltan.map((c) => <label key={c.id}><span>{c.nombre}</span></label>)}
+                </div>
+              )}
+              {!todos && !franja && (
                 <div className="avisos-clientes">
                   <Buscador valor={buscar} onChange={setBuscar} placeholder="Buscar cliente…" />
                   {lista.map((c) => (
