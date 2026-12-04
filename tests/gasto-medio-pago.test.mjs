@@ -23,7 +23,8 @@ const api = (t, m, ruta, body) => fetch(B + ruta, {
 const sufijo = randomUUID().slice(0, 4).toUpperCase();
 const CTA = `QY_${sufijo}`;
 const hoy = () => new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 10);
-let adm, ven, previo;
+const EF = `QE_${sufijo}`;
+let adm, ven, previo, previoEf;
 const gasto = (monto, medio, extra = {}) => {
   const a = new Date(Date.now() - 5 * 3_600_000);
   return api(ven, 'POST', '/pagos-costos', { concepto: `Movilidad ${sufijo}`, fechaOperacion: hoy(), periodoMes: a.getUTCMonth() + 1, periodoAnio: a.getUTCFullYear(), monto,
@@ -34,11 +35,19 @@ before(async () => {
   [adm, ven] = await Promise.all(['lbermudez', 'cmedina'].map(entrar));
   assert.equal((await api(adm, 'POST', '/catalogos/cuentas-caja', { codigo: CTA, nombre: `Yape Panadería ${sufijo}`, tipo: 'BILLETERA', numero: '999888777', orden: 91 })).s, 201);
   assert.equal((await api(adm, 'POST', '/caja-grande/movimientos', { tipo: 'SALDO_INICIAL', cuenta: CTA, monto: 300 })).s, 201);
+  // El fondo de la caja chica sale del efectivo de caja grande: una caja fuerte propia con saldo (la base limpia de CI casi no tiene).
+  assert.equal((await api(adm, 'POST', '/catalogos/cuentas-caja', { codigo: EF, nombre: `Caja fuerte ${sufijo}`, tipo: 'EFECTIVO', orden: 92 })).s, 201);
+  assert.equal((await api(adm, 'POST', '/caja-grande/movimientos', { tipo: 'SALDO_INICIAL', cuenta: EF, monto: 200 })).s, 201);
+  previoEf = sql(`SELECT cuenta_caja FROM core.medio_pago WHERE codigo = 'EFECTIVO'`);
   previo = sql(`SELECT cuenta_caja FROM core.medio_pago WHERE codigo = 'YAPE'`);
   sqlScript(`UPDATE core.caja_apertura SET estado = 'CERRADA', cerrada_en = now(), monto_contado = 0, observacion = 'Cierre por prueba' WHERE estado = 'ABIERTA';
-    UPDATE core.medio_pago SET cuenta_caja = '${CTA}' WHERE codigo = 'YAPE';`);
+    UPDATE core.medio_pago SET cuenta_caja = '${CTA}' WHERE codigo = 'YAPE';
+    UPDATE core.medio_pago SET cuenta_caja = '${EF}' WHERE codigo = 'EFECTIVO';`);
 });
-after(() => { sql(`UPDATE core.medio_pago SET cuenta_caja = ${previo ? `'${previo}'` : 'NULL'} WHERE codigo = 'YAPE'`); });
+after(() => {
+  sql(`UPDATE core.medio_pago SET cuenta_caja = ${previo ? `'${previo}'` : 'NULL'} WHERE codigo = 'YAPE'`);
+  sql(`UPDATE core.medio_pago SET cuenta_caja = ${previoEf ? `'${previoEf}'` : 'NULL'} WHERE codigo = 'EFECTIVO'`);
+});
 
 test('gasto con Yape: pide n.° de operación, sale de su cuenta y no del efectivo de la caja chica', async () => {
   const caja = await api(ven, 'POST', '/cajas/chica/abrir', { montoInicial: 20 });
