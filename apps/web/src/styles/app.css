@@ -2026,3 +2026,19 @@ html[data-estilo="informe"] .card__sub { color: color-mix(in srgb, var(--tanta-p
   --tanta-serie-5: #E74C3C; --tanta-serie-6: #16A085; --tanta-serie-7: #34495E; --tanta-serie-8: #95A5A6; }
 html[data-modo="oscuro"] { --tanta-serie-1: #5DADE2; --tanta-serie-2: #58D68D; --tanta-serie-3: #F5B041; --tanta-serie-4: #BB8FCE;
   --tanta-serie-5: #EC7063; --tanta-serie-6: #48C9B0; --tanta-serie-7: #AEB6BF; --tanta-serie-8: #D5DBDB; }
+/* Menú lateral más legible y con jerarquía (pedido del ing, 05/12/2026): letra más intensa, la opción elegida
+   en negrita con franja del acento y los títulos de grupo en tono del acento. El menú claro conserva su texto oscuro. */
+.navitem { color: color-mix(in srgb, var(--tanta-text-menu) 72%, #FFFFFF); font-weight: 600; font-size: .84rem; letter-spacing: .005em; }
+.navitem svg { color: color-mix(in srgb, var(--tanta-text-menu-icono) 80%, #FFFFFF); }
+.navitem:hover { color: #FFFFFF; background: rgba(255, 255, 255, .09); }
+.navitem.is-active {
+  color: #FFFFFF; font-weight: 700;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tanta-acento) 30%, transparent), color-mix(in srgb, var(--tanta-acento) 10%, transparent));
+  box-shadow: inset 4px 0 0 var(--tanta-acento);
+}
+.navitem.is-active svg { color: var(--tanta-acento); }
+.navgroup__title { color: color-mix(in srgb, var(--tanta-acento) 55%, var(--tanta-text-menu)); font-weight: 700; letter-spacing: .12em; }
+html[data-menu="claro"] .navitem { color: var(--tanta-text-menu); }
+html[data-menu="claro"] .navitem svg { color: var(--tanta-text-menu-icono); }
+html[data-menu="claro"] .navgroup__title { color: var(--tanta-primario); }
+html[data-menu="claro"] .navitem.is-active { background: color-mix(in srgb, var(--tanta-primario) 14%, transparent); color: var(--tanta-primario); }
