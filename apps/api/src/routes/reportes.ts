@@ -327,7 +327,8 @@ const REPORTES: Record<string, Reporte> = {
       const meses = f.anio === Number(actual.slice(0, 4)) ? Number(actual.slice(5, 7)) : 12;
       const conDatos = filas.slice(0, meses);
       const pico = [...conDatos].sort((a, b) => b.reclamos - a.reclamos)[0], valle = [...conDatos].sort((a, b) => a.reclamos - b.reclamos)[0];
-      return { filas, resumen: { anio: f.anio, total, promedio: meses ? total / meses : 0, pico: pico ? `${pico.mes} (${pico.reclamos})` : '—', valle: valle ? `${valle.mes} (${valle.reclamos})` : '—',
+      // Sin reclamos en el año no hay mes pico ni valle.
+      return { filas, resumen: { anio: f.anio, total, promedio: meses ? total / meses : 0, pico: pico && total ? `${pico.mes} (${pico.reclamos})` : '—', valle: valle && total ? `${valle.mes} (${valle.reclamos})` : '—',
         tabla: { titulo: 'Detalle de reclamos', columnas: [{ key: 'fecha', label: 'Fecha', tipo: 'fecha' }, { key: 'codigo', label: 'Reclamo' }, { key: 'pedido', label: 'Pedido' },
           { key: 'cliente', label: 'Cliente' }, { key: 'motivo', label: 'Motivo' }, { key: 'estado', label: 'Estado' }],
           filas: det.map((d) => ({ fecha: d.fecha, codigo: d.codigo, pedido: d.pedido, cliente: d.cliente, motivo: d.motivo, estado: ESTADO_RECLAMO[d.estado] ?? d.estado })) } } };
