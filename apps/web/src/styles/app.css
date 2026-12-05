@@ -2042,3 +2042,4 @@ html[data-menu="claro"] .navitem { color: var(--tanta-text-menu); }
 html[data-menu="claro"] .navitem svg { color: var(--tanta-text-menu-icono); }
 html[data-menu="claro"] .navgroup__title { color: var(--tanta-primario); }
 html[data-menu="claro"] .navitem.is-active { background: color-mix(in srgb, var(--tanta-primario) 14%, transparent); color: var(--tanta-primario); }
+.t-nowrap { white-space: nowrap; }

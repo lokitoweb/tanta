@@ -28,7 +28,11 @@ export function formatear(v: unknown, tipo?: ColRep['tipo'], fila?: Fila): React
   if (t === 'dinero4') return moneyUnit(v as number);
   if (t === 'pct') return pct(v as number);
   if (t === 'num') return Number.isInteger(v) ? (v as number).toLocaleString('es-PE') : num2(v as number);
-  if (t === 'fecha') return String(v).slice(0, 16).replace('T', ' ');
+  // Fecha como en Perú (25/11/2026), con la hora si la trae; en una sola línea.
+  if (t === 'fecha') {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(String(v));
+    return <span className="t-nowrap">{m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? ` ${m[4]}` : ''}` : String(v)}</span>;
+  }
   if (t === 'semaforo') { const s = SEMAFORO[String(v)]; return s ? <Insignia tono={s.tono} punto>{s.txt}</Insignia> : String(v); }
   return String(v);
 }
