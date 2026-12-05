@@ -115,17 +115,50 @@ class _HojaProduccionState extends State<HojaProduccion> {
     super.dispose();
   }
 
-  Future<void> _cargar() async {
+  bool _cargando = false, _otraVez = false;
+
+  /// Carga la hoja (al abrir y cada 20 s). Un corte de red momentáneo se reintenta solo; si ya había datos, se siguen
+  /// mostrando y solo se avisa. «Sin conexión» solo cuando de verdad no llega al servidor: cualquier otro fallo muestra su causa.
+  Future<void> _cargar({bool aMano = false}) async {
+    // El reloj no encima una carga sobre otra; si se cambió turno o fecha mientras cargaba, se vuelve a cargar al terminar.
+    if (_cargando) { _otraVez = true; return; }
+    _cargando = true;
     try {
-      final h = await Api.instancia.hojaProduccion(_fecha, turno: _turnoActual(turnosProduccion()));
-      final l = await Api.instancia.hojasProduccion();
+      late Map<String, dynamic> h;
+      late List<dynamic> l;
+      for (var intento = 1; ; intento++) {
+        try {
+          h = await Api.instancia.hojaProduccion(_fecha, turno: _turnoActual(turnosProduccion()));
+          l = await Api.instancia.hojasProduccion();
+          break;
+        } on SinConexion {
+          if (intento >= 3) rethrow;
+          await Future<void>.delayed(Duration(seconds: intento * 2));
+        }
+      }
       // Informe QA #02, caso 06: sin elegir, la hoja abre en el turno que toca (tras cerrar el día pasa a la noche).
       if (mounted) setState(() { _hoja = h; _hojas = l.cast<Map<String, dynamic>>(); _error = null; _turno ??= h['turno'] as String?; });
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.mensaje);
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Sin conexión: intenta de nuevo');
+      _fallo(e.mensaje, aMano);
+    } on SinConexion {
+      _fallo('Sin conexión: intenta de nuevo', aMano);
+    } catch (e) {
+      _fallo('No se pudo cargar la hoja: $e', aMano);
+    } finally {
+      _cargando = false;
+      if (_otraVez && mounted) { _otraVez = false; _cargar(aMano: aMano); }
     }
+  }
+
+  void _fallo(String mensaje, bool aMano) {
+    if (!mounted) return;
+    // Con la hoja ya en pantalla, una actualización automática fallida no la borra.
+    if (_hoja != null && !aMano) return;
+    if (_hoja != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(mensaje)));
+      return;
+    }
+    setState(() => _error = mensaje);
   }
 
   Future<void> _cerrarPedidos() async {
@@ -189,11 +222,11 @@ class _HojaProduccionState extends State<HojaProduccion> {
         IconButton(tooltip: 'Exportar a PDF', icon: const Icon(Icons.picture_as_pdf_outlined), onPressed: filas.isEmpty ? null : () => compartirHojaPdf(archivo, 'Hoja de producción · entrega ${_dma(fecha)}${turnoNombre == null ? '' : ' · turno $turnoNombre'}', clientes, filas)),
       ]),
       body: _error != null
-          ? ErrorReintentar(mensaje: _error!, onReintentar: _cargar)
+          ? ErrorReintentar(mensaje: _error!, onReintentar: () => _cargar(aMano: true))
           : h == null
               ? const Esqueleto()
               : RefreshIndicator(
-                  onRefresh: _cargar,
+                  onRefresh: () => _cargar(aMano: true),
                   child: ListView(padding: EdgeInsets.fromLTRB(16, 16, 16, 24 + MediaQuery.of(context).viewPadding.bottom), children: [
                     for (final x in enCurso)
                       Padding(
