@@ -27,7 +27,8 @@ export async function moverCaja(c: PoolClient, m: { cuenta: string; monto: numbe
   if (!cta) throw fallo(422, `La cuenta de caja grande ${m.cuenta} no existe o está inactiva.`);
   if (monto < 0) {
     const saldo = num((await c.query<{ s: string }>('SELECT core.saldo_cuenta($1) s', [m.cuenta])).rows[0].s);
-    if (-monto > saldo + 0.005) throw fallo(422, `Caja grande: «${cta.nombre}» solo tiene S/ ${saldo.toFixed(2)} disponibles.`);
+    // Sin decir cuánto hay: quien paga no necesariamente ve la caja grande (los saldos están en Operación → Caja grande).
+    if (-monto > saldo + 0.005) throw fallo(422, `No hay saldo suficiente en «${cta.nombre}».`);
   }
   return (await c.query<{ codigo: string }>(`INSERT INTO core.movimiento_caja (cuenta, tipo, monto, concepto, referencia, origen_id, usuario_id)
     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING codigo`, [m.cuenta, m.tipo, monto.toFixed(2), m.concepto.slice(0, 200), m.referencia ?? null, m.origenId ?? null, m.usuarioId])).rows[0].codigo;
@@ -70,11 +71,13 @@ export async function rutasCajaGrande(app: FastifyInstance) {
     };
   });
 
-  // Para elegir de qué cuenta sale un pago: cuentas activas con su saldo (quien paga lo necesita aunque no vea el libro).
+  // Para elegir de qué cuenta sale un pago. El saldo solo para quien ve la caja grande: al pagar no se muestra cuánto hay
+  // (el servidor valida que alcance al registrar el pago).
   app.get('/caja-grande/cuentas', { preHandler: autenticar }, async (req, reply) => {
     if (!['compras.pagar', 'caja.grande.ver'].some((x) => req.usuario!.permisos.has(x))) return reply.code(403).send(error(403, 'SIN_PERMISO', 'Falta el permiso compras.pagar.'));
+    const verSaldo = req.usuario!.permisos.has('caja.grande.ver');
     return (await q<{ codigo: string; nombre: string; tipo: string; saldo: string }>(`SELECT codigo, nombre, tipo, core.saldo_cuenta(codigo) saldo FROM core.cuenta_caja WHERE activo ORDER BY orden, codigo`))
-      .map((k) => ({ codigo: k.codigo, nombre: k.nombre, tipo: k.tipo, saldo: num(k.saldo) }));
+      .map((k) => ({ codigo: k.codigo, nombre: k.nombre, tipo: k.tipo, ...(verSaldo ? { saldo: num(k.saldo) } : {}) }));
   });
 
   // Movimientos manuales: saldo inicial (una vez por cuenta), depósito entre cuentas y ajuste con motivo.

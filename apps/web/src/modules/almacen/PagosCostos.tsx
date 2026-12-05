@@ -103,7 +103,7 @@ export function PagosCostos() {
       <div className="grid grid--auto">
         <Kpi label="Pagado en el período" valor={money(pagado)} nota={`${vigentes.length} pago(s)`} icono="wallet" />
         {cifs.length > 0 && <Kpi label="Presupuesto mensual" valor={money(presupuesto)} nota={`por pagar ${money(Math.max(0, presupuesto - pagado))}`} icono="ledger" />}
-        {paga && <Kpi label="Caja grande" valor={money(cajas.cuentas.reduce((t, k) => t + k.saldo, 0))} nota={`${cajas.cuentas.length} cuenta(s) · ${cajas.abiertas.length} caja(s) chica(s) abierta(s)`} icono="wallet" />}
+        {puede('caja.grande.ver') && <Kpi label="Caja grande" valor={money(cajas.cuentas.reduce((t, k) => t + (k.saldo ?? 0), 0))} nota={`${cajas.cuentas.length} cuenta(s) · ${cajas.abiertas.length} caja(s) chica(s) abierta(s)`} icono="wallet" />}
       </div>
 
       <Dialogo abierto={form !== null} titulo="Registrar pago de costo" descripcion="El pago queda en el período elegido y descuenta el saldo de la caja o de la cuenta de la que sale."

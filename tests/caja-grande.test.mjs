@@ -75,7 +75,8 @@ test('pago a proveedor desde caja grande: elige la cuenta, no supera su saldo y 
   const pagar = (body) => api(adm, 'POST', `/compras/${k.b.codigo}/pagos`, { caja: 'GRANDE', medio: 'TRANSFERENCIA', nroOperacion: 'OP-' + sufijo, ...body });
   const sinFondo = await pagar({ monto: 1200, cuentaCaja: CTA });
   assert.equal(sinFondo.s, 422, 'la cuenta solo tiene S/ 1000');
-  assert.match(sinFondo.b.detail, /solo tiene S\/ 1000\.00/);
+  assert.match(sinFondo.b.detail, /No hay saldo suficiente en/);
+  assert.doesNotMatch(sinFondo.b.detail, /S\/ /, 'sin decir cuánto hay');
   const ok = await pagar({ monto: 700, cuentaCaja: CTA });
   assert.equal(ok.s, 201, JSON.stringify(ok.b));
   assert.equal(saldo(CTA), 300);

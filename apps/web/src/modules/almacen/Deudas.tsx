@@ -88,7 +88,7 @@ export function Deudas() {
       <div className="grid grid--auto">
         <Kpi label="Por pagar" valor={money(porPagar.reduce((s, d) => s + d.saldo, 0))} nota={`${porPagar.length} compra(s)`} icono="wallet" />
         <Kpi label="Vencido" valor={money(vencido)} nota="saldo con vencimiento pasado" icono="alert" />
-        {paga && <Kpi label="Caja grande" valor={money(cajas.cuentas.reduce((t, k) => t + k.saldo, 0))} nota={`${cajas.cuentas.length} cuenta(s) · ${cajas.abiertas.length} caja(s) chica(s) abierta(s)`} icono="wallet" />}
+        {puede('caja.grande.ver') && <Kpi label="Caja grande" valor={money(cajas.cuentas.reduce((t, k) => t + (k.saldo ?? 0), 0))} nota={`${cajas.cuentas.length} cuenta(s) · ${cajas.abiertas.length} caja(s) chica(s) abierta(s)`} icono="wallet" />}
       </div>
       <div className="toolbar"><div className="chips">
         <button className={`chipfilter ${filtro === 'abiertas' ? 'is-active' : ''}`} onClick={() => setFiltro('abiertas')}>Por pagar <b>{porPagar.length}</b></button>
