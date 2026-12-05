@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 
-const SERIE = ['var(--tanta-ink-800)', 'var(--tanta-sand-500)', 'var(--tanta-olive-600)', 'var(--tanta-honey-500)', 'var(--tanta-clay-600)'];
+// Colores de serie bien distintos entre sí (pedido del ing, 05/12/2026: tortas y líneas como en sus reportes de referencia).
+const SERIE = Array.from({ length: 8 }, (_, i) => `var(--tanta-serie-${i + 1})`);
 
 /* ---------- Área / línea ---------- */
 

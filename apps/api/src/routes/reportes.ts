@@ -28,6 +28,8 @@ const Filtros = z.object({
   // Flujo por medio de pago (informe del ing, 01/12/2026).
   caja: z.enum(['CHICA', 'GRANDE']).optional(),
   usuario: z.string().max(120).optional(),
+  // Movimiento de cuenta (C-02): cuenta de caja grande.
+  cuenta: z.string().trim().toUpperCase().max(20).optional(),
 });
 type F = z.infer<typeof Filtros> & { desde: string; hasta: string };
 
@@ -88,6 +90,35 @@ function matriz(datos: Record<string, string>[], valor: (ventas: number, costo: 
 }
 const margenDe = (v: number, c: number) => (v > 0 ? (v - c) / v : 0);
 
+/* ------------------------------ estadísticas en torta y reportes del ing (PDF de reportes, 05/12/2026) */
+const colsTorta = (dim: string, valor: Col['tipo'] = 'dinero', etiqueta = 'Monto'): Col[] =>
+  [{ key: 'nombre', label: dim }, { key: 'valor', label: etiqueta, tipo: valor }, { key: 'part', label: 'Part. %', tipo: 'pct' }];
+/** Filas de una torta: participación de cada parte; las más chicas se juntan en «Otros» para que se lea. */
+function torta(datos: Array<{ nombre: string; valor: number }>, max = 8) {
+  const orden = datos.filter((d) => d.valor > 0).sort((a, b) => b.valor - a.valor);
+  const partes = orden.length > max ? [...orden.slice(0, max - 1), { nombre: 'Otros', valor: orden.slice(max - 1).reduce((s, d) => s + d.valor, 0) }] : orden;
+  const total = partes.reduce((s, d) => s + d.valor, 0);
+  return { filas: partes.map((d) => ({ nombre: d.nombre, valor: Number(d.valor.toFixed(2)), part: total > 0 ? d.valor / total : 0 })), resumen: { total: Number(total.toFixed(2)), partes: partes.length } };
+}
+const diaLima = (col: string) => `(${col} AT TIME ZONE 'America/Lima')::date`;
+/** Años con datos para los comparativos (hasta 5, del más antiguo al actual). */
+const aniosComparar = () => { const a = Number(haceDias(0).slice(0, 4)); return Array.from({ length: 5 }, (_, i) => a - 4 + i); };
+function porAnio(datos: Array<{ anio: string; mes: string; valor: string }>) {
+  return aniosComparar().map((anio) => {
+    const fila: Record<string, string | number> = { nombre: String(anio) };
+    let total = 0;
+    for (let m = 1; m <= 12; m++) {
+      const v = num(datos.find((d) => num(d.anio) === anio && num(d.mes) === m)?.valor);
+      fila[`m${m}`] = Number(v.toFixed(2)); total += v;
+    }
+    fila.total = Number(total.toFixed(2));
+    return fila;
+  }).filter((x) => (x.total as number) !== 0);
+}
+const ESTADO_RECLAMO: Record<string, string> = { ABIERTO: 'Abierto', EN_PROCESO: 'En proceso', RESUELTO: 'Resuelto', CERRADO: 'Cerrado' };
+const TIPO_MOV: Record<string, string> = { SALDO_INICIAL: 'Saldo inicial', AJUSTE: 'Ajuste', RENDICION: 'Rendición de vendedor', CIERRE_CAJA_CHICA: 'Cierre de caja chica',
+  FONDO_CAJA_CHICA: 'Fondo de caja chica', PAGO_COMPRA: 'Pago a proveedor', PAGO_COSTO: 'Pago de costo o gasto', DEPOSITO_SALIDA: 'Depósito (sale)', DEPOSITO_ENTRADA: 'Depósito (entra)' };
+
 const margenCols: Col[] = [
   { key: 'unidades', label: 'Unidades', tipo: 'num' }, { key: 'ventas', label: 'Ventas netas', tipo: 'dinero' },
   { key: 'costo', label: 'Costo', tipo: 'dinero' }, { key: 'utilidad', label: 'Utilidad', tipo: 'dinero' },
@@ -108,6 +139,200 @@ async function agrupar(f: F, dim: string, extra = '') {
 const semaforo = (margen: number, objetivo: number) => (margen < objetivo ? 'rojo' : margen <= objetivo + 0.05 ? 'ambar' : 'verde');
 
 const REPORTES: Record<string, Reporte> = {
+  /* ---------- Estadísticas en torta: participación de cada parte en el período ---------- */
+  'E-01': {
+    titulo: 'Participación de ventas por cliente', permiso: 'dashboard.ver', columnas: colsTorta('Cliente', 'dinero', 'Ventas netas'),
+    async calcular(f) {
+      const d = await q<{ nombre: string; valor: string }>(`${LINEAS} SELECT cliente nombre, sum(neto) valor FROM l GROUP BY 1`, params(f));
+      return torta(d.map((x) => ({ nombre: x.nombre, valor: num(x.valor) })));
+    },
+  },
+  'E-02': {
+    titulo: 'Cobros por medio de pago', permiso: 'cobranza.ver', columnas: colsTorta('Medio de pago', 'dinero', 'Recaudado'),
+    async calcular(f) {
+      const d = await q<{ nombre: string; valor: string }>(`SELECT coalesce(m.nombre, b.medio) nombre, sum(b.monto) valor
+        FROM core.cobranza b LEFT JOIN core.medio_pago m ON m.codigo = b.medio
+        WHERE b.estado = 'VIGENTE' AND ${diaLima('b.creado_en')} BETWEEN $1::date AND $2::date GROUP BY 1`, [f.desde, f.hasta]);
+      return torta(d.map((x) => ({ nombre: x.nombre, valor: num(x.valor) })), 10);
+    },
+  },
+  'E-03': {
+    titulo: 'Producción por turno', permiso: 'produccion.ver', columnas: colsTorta('Turno de producción', 'num', 'Unidades'),
+    async calcular(f) {
+      // Lo producido (grabado) en el período, por el turno de su hoja; las órdenes sueltas van aparte.
+      const d = await q<{ nombre: string; valor: string }>(`SELECT coalesce('Turno ' || lower(t.nombre), 'Órdenes sin hoja') nombre, sum(o.cantidad_producida) valor
+        FROM core.orden_produccion o LEFT JOIN core.hoja_produccion h ON h.id = o.hoja_id LEFT JOIN core.turno_produccion t ON t.codigo = h.turno
+        WHERE o.estado = 'TERMINADA' AND ${diaLima('o.terminada_en')} BETWEEN $1::date AND $2::date GROUP BY 1`, [f.desde, f.hasta]);
+      return torta(d.map((x) => ({ nombre: x.nombre, valor: num(x.valor) })));
+    },
+  },
+  'E-04': {
+    titulo: 'Entregas de pedidos por turno', permiso: 'pedidos.ver', columnas: colsTorta('Entrega', 'num', 'Pedidos'),
+    async calcular(f) {
+      const d = await q<{ nombre: string; valor: string }>(`SELECT coalesce('Entrega ' || lower(t.entrega), 'Sin turno') nombre, count(*) valor
+        FROM core.pedido p LEFT JOIN core.turno_produccion t ON t.codigo = p.turno
+        WHERE p.estado = 'ENTREGADO' AND ${diaLima('p.entregado_en')} BETWEEN $1::date AND $2::date GROUP BY 1`, [f.desde, f.hasta]);
+      return torta(d.map((x) => ({ nombre: x.nombre, valor: num(x.valor) })));
+    },
+  },
+  'E-05': {
+    titulo: 'Documentos emitidos', permiso: 'dashboard.ver', columnas: colsTorta('Tipo de documento', 'dinero', 'Monto (con IGV)'),
+    async calcular(f) {
+      const d = await q<{ nombre: string; valor: string }>(`SELECT coalesce(t.nombre, v.comprobante_tipo, 'Sin comprobante') nombre, sum(v.total_con_igv) valor
+        FROM core.venta v LEFT JOIN core.tipo_comprobante_venta t ON t.codigo = v.comprobante_tipo
+        WHERE v.estado = 'CONFIRMADA' AND ${diaLima('v.creado_en')} BETWEEN $1::date AND $2::date GROUP BY 1`, [f.desde, f.hasta]);
+      return torta(d.map((x) => ({ nombre: x.nombre, valor: num(x.valor) })));
+    },
+  },
+  /* ---------- Comparativos por año (una línea por año, mes a mes) ---------- */
+  'G-17': {
+    titulo: 'Ventas mensuales comparativas por año', permiso: 'dashboard.ver', columnas: [{ key: 'nombre', label: 'Año' }, ...colsMeses('dinero')],
+    async calcular(f0) {
+      const a = aniosComparar();
+      const d = await q<{ anio: string; mes: string; valor: string }>(`${LINEAS}
+        SELECT extract(year FROM creado_en AT TIME ZONE 'America/Lima') anio, extract(month FROM creado_en AT TIME ZONE 'America/Lima') mes, sum(neto) valor FROM l GROUP BY 1, 2`,
+        params({ ...f0, desde: `${a[0]}-01-01`, hasta: `${a[a.length - 1]}-12-31` }));
+      const filas = porAnio(d);
+      return { filas, resumen: { anio: filas.map((x) => x.nombre).join(' · '), medida: 'soles' } };
+    },
+  },
+  'G-18': {
+    titulo: 'Gastos mensuales comparativos por año', permiso: 'dashboard.ver', columnas: [{ key: 'nombre', label: 'Año' }, ...colsMeses('dinero')],
+    async calcular() {
+      // Pagos de costos y gastos de caja chica (las compras de insumos van en el reporte operativo diario).
+      const a = aniosComparar();
+      const d = await q<{ anio: string; mes: string; valor: string }>(`SELECT extract(year FROM fecha_operacion) anio, extract(month FROM fecha_operacion) mes, sum(monto) valor
+        FROM core.pago_costo WHERE estado = 'VIGENTE' AND fecha_operacion BETWEEN $1::date AND $2::date GROUP BY 1, 2`, [`${a[0]}-01-01`, `${a[a.length - 1]}-12-31`]);
+      const filas = porAnio(d);
+      return { filas, resumen: { anio: filas.map((x) => x.nombre).join(' · '), medida: 'soles' } };
+    },
+  },
+  /* ---------- Operativo diario: producción por turno, utilidad y compras de insumos ---------- */
+  'G-19': {
+    titulo: 'Reporte operativo diario', permiso: 'dashboard.ver', costos: true,
+    columnas: [{ key: 'fecha', label: 'Fecha', tipo: 'fecha' }],
+    async calcular(f) {
+      const igv = num((await uno<{ valor: string }>("SELECT valor FROM core.parametro WHERE clave = 'igv'"))?.valor ?? '0.18');
+      const turnos = await q<{ codigo: string; nombre: string }>('SELECT codigo, nombre FROM core.turno_produccion ORDER BY orden, codigo');
+      // Producción valorizada a precio de venta sin IGV (lo grabado ese día), por el turno de su hoja.
+      const prod = await q<{ dia: string; turno: string | null; valor: string; unidades: string }>(`SELECT ${diaLima('o.terminada_en')}::text dia, h.turno,
+          sum(o.cantidad_producida * p.precio_con_igv / (1 + $3::numeric)) valor, sum(o.cantidad_producida) unidades
+        FROM core.orden_produccion o JOIN core.producto p ON p.id = o.producto_id LEFT JOIN core.hoja_produccion h ON h.id = o.hoja_id
+        WHERE o.estado = 'TERMINADA' AND ${diaLima('o.terminada_en')} BETWEEN $1::date AND $2::date GROUP BY 1, 2`, [f.desde, f.hasta, igv]);
+      const ventas = await q<{ dia: string; ventas: string; costo: string }>(`${LINEAS} SELECT ${diaLima('creado_en')}::text dia, sum(neto) ventas, sum(costo) costo FROM l GROUP BY 1`, params(f));
+      // Compras de insumos por la hora en que se registraron: mañana (antes de las 12:00) y tarde.
+      const compras = await q<{ dia: string; am: string; pm: string }>(`SELECT ${diaLima('creado_en')}::text dia,
+          sum(total) FILTER (WHERE extract(hour FROM creado_en AT TIME ZONE 'America/Lima') < 12) am, sum(total) FILTER (WHERE extract(hour FROM creado_en AT TIME ZONE 'America/Lima') >= 12) pm
+        FROM core.compra WHERE ${diaLima('creado_en')} BETWEEN $1::date AND $2::date GROUP BY 1`, [f.desde, f.hasta]);
+      const dias = [...new Set([...prod.map((x) => x.dia), ...ventas.map((x) => x.dia), ...compras.map((x) => x.dia)])].sort();
+      const conTurno = turnos.filter((t) => prod.some((x) => x.turno === t.codigo));
+      const sinTurno = prod.some((x) => !x.turno || !turnos.some((t) => t.codigo === x.turno));
+      const filas = dias.map((dia) => {
+        const fila: Record<string, string | number> = { fecha: dia };
+        let prodTotal = 0;
+        for (const t of conTurno) { const v = prod.filter((x) => x.dia === dia && x.turno === t.codigo).reduce((s, x) => s + num(x.valor), 0); fila[`t_${t.codigo}`] = Number(v.toFixed(2)); prodTotal += v; }
+        if (sinTurno) { const v = prod.filter((x) => x.dia === dia && (!x.turno || !conTurno.some((t) => t.codigo === x.turno))).reduce((s, x) => s + num(x.valor), 0); fila.t_SIN = Number(v.toFixed(2)); prodTotal += v; }
+        const vt = ventas.find((x) => x.dia === dia), cp = compras.find((x) => x.dia === dia);
+        const ingresos = num(vt?.ventas), costo = num(vt?.costo);
+        Object.assign(fila, { produccion: Number(prodTotal.toFixed(2)), ingresos, costo, utilidad: Number((ingresos - costo).toFixed(2)),
+          comprasAm: num(cp?.am), comprasPm: num(cp?.pm), compras: num(cp?.am) + num(cp?.pm) });
+        return fila;
+      });
+      const columnas: Col[] = [{ key: 'fecha', label: 'Fecha', tipo: 'fecha' },
+        ...conTurno.map((t) => ({ key: `t_${t.codigo}`, label: `Producción turno ${t.nombre.toLowerCase()} (S/)`, tipo: 'dinero' as const })),
+        ...(sinTurno ? [{ key: 't_SIN', label: 'Producción sin turno (S/)', tipo: 'dinero' as const }] : []),
+        { key: 'produccion', label: 'Producción total (S/)', tipo: 'dinero' }, { key: 'ingresos', label: 'Ingresos (ventas netas)', tipo: 'dinero' },
+        { key: 'costo', label: 'Egresos (costo de lo vendido)', tipo: 'dinero' }, { key: 'utilidad', label: 'Utilidad', tipo: 'dinero' },
+        { key: 'comprasAm', label: 'Compras insumos mañana', tipo: 'dinero' }, { key: 'comprasPm', label: 'Compras insumos tarde', tipo: 'dinero' }, { key: 'compras', label: 'Compras insumos total', tipo: 'dinero' }];
+      const sum = (k: string) => Number(filas.reduce((s, x) => s + num(x[k] as number), 0).toFixed(2));
+      return { filas, columnas, resumen: { produccion: sum('produccion'), ingresos: sum('ingresos'), costo: sum('costo'), utilidad: sum('utilidad'), compras: sum('compras') } };
+    },
+  },
+  /* ---------- Caja y cuentas ---------- */
+  'C-01': {
+    titulo: 'Liquidación de caja por medio de pago', permiso: 'caja.grande.ver', columnas: [{ key: 'fecha', label: 'Fecha', tipo: 'fecha' }],
+    async calcular(f) {
+      // Rendiciones de los vendedores (cierre del día) y cierres de caja chica: lo cobrado por medio, y el efectivo esperado frente al entregado.
+      const medios = await q<{ codigo: string; nombre: string }>('SELECT codigo, nombre FROM core.medio_pago WHERE NOT es_credito ORDER BY orden, codigo');
+      const ren = await q<Record<string, string>>(`SELECT r.fecha::text fecha, 'Rendición del día' tipo, 'REN ' || r.fecha usado, u.nombre usuario, r.esperado, r.efectivo_esperado esperado_ef,
+          coalesce(r.efectivo_recibido, r.efectivo_entregado) entregado, r.estado
+        FROM core.rendicion_cobranza r JOIN core.usuario u ON u.id = r.vendedor_id WHERE r.fecha BETWEEN $1::date AND $2::date`, [f.desde, f.hasta]);
+      const cch = await q<Record<string, string>>(`SELECT ${diaLima('a.cerrada_en')}::text fecha, 'Cierre de caja chica' tipo, a.codigo usado, u.nombre usuario,
+          (SELECT coalesce(json_object_agg(m, t), '{}') FROM (SELECT b.medio m, sum(b.monto) t FROM core.cobranza b WHERE b.apertura_id = a.id AND b.estado = 'VIGENTE' GROUP BY 1) x) esperado,
+          core.saldo_caja(a.id) esperado_ef, a.monto_contado entregado, a.estado
+        FROM core.caja_apertura a JOIN core.usuario u ON u.id = coalesce(a.cerrada_por, a.abierta_por)
+        WHERE a.estado = 'CERRADA' AND ${diaLima('a.cerrada_en')} BETWEEN $1::date AND $2::date`, [f.desde, f.hasta]);
+      const todas = [...ren, ...cch].sort((a, b) => a.fecha.localeCompare(b.fecha) || a.usuario.localeCompare(b.usuario));
+      const usados = medios.filter((m) => todas.some((r) => num((r.esperado as unknown as Record<string, number>)[m.codigo]) > 0));
+      const filas = todas.map((r) => {
+        const e = r.esperado as unknown as Record<string, number>;
+        const fila: Record<string, string | number> = { fecha: r.fecha, tipo: r.tipo, liquidacion: r.usado, usuario: r.usuario };
+        for (const m of usados) fila[m.codigo] = num(e[m.codigo]);
+        const cobrado = Object.values(e).reduce((s, v) => s + num(v), 0);
+        Object.assign(fila, { cobrado: Number(cobrado.toFixed(2)), esperadoEf: num(r.esperado_ef), entregado: num(r.entregado),
+          diferencia: Number((num(r.entregado) - num(r.esperado_ef)).toFixed(2)) });
+        return fila;
+      });
+      const columnas: Col[] = [{ key: 'fecha', label: 'Fecha', tipo: 'fecha' }, { key: 'tipo', label: 'Liquidación' }, { key: 'liquidacion', label: 'Código' }, { key: 'usuario', label: 'Usuario' },
+        ...usados.map((m) => ({ key: m.codigo, label: m.nombre, tipo: 'dinero' as const })), { key: 'cobrado', label: 'Total cobrado', tipo: 'dinero' },
+        { key: 'esperadoEf', label: 'Efectivo esperado', tipo: 'dinero' }, { key: 'entregado', label: 'Efectivo entregado', tipo: 'dinero' }, { key: 'diferencia', label: 'Diferencia', tipo: 'dinero' }];
+      const total = filas.reduce((s, x) => s + num(x.cobrado as number), 0);
+      const porMedio = usados.map((m) => {
+        const monto = filas.reduce((s, x) => s + num(x[m.codigo] as number), 0);
+        return { medio: m.nombre, monto: Number(monto.toFixed(2)), part: total > 0 ? monto / total : 0, promedio: filas.length ? Number((monto / filas.length).toFixed(2)) : 0 };
+      }).sort((a, b) => b.monto - a.monto);
+      const dif = filas.reduce((s, x) => s + num(x.diferencia as number), 0);
+      return { filas, columnas, resumen: { liquidaciones: filas.length, cobrado: Number(total.toFixed(2)), diferencia: Number(dif.toFixed(2)),
+        predominante: porMedio[0] ? `${porMedio[0].medio} (${(porMedio[0].part * 100).toFixed(1)} %)` : '—',
+        tabla: { titulo: 'Participación por medio de pago', columnas: [{ key: 'medio', label: 'Medio de pago' }, { key: 'monto', label: 'Monto cobrado', tipo: 'dinero' },
+          { key: 'part', label: '% participación', tipo: 'pct' }, { key: 'promedio', label: 'Promedio por liquidación', tipo: 'dinero' }], filas: porMedio } } };
+    },
+  },
+  'C-02': {
+    titulo: 'Movimiento de cuenta (estado de cuenta)', permiso: 'caja.grande.ver',
+    columnas: [{ key: 'fecha', label: 'Fecha' }, { key: 'codigo', label: 'Operación' }, { key: 'tipo', label: 'Movimiento' }, { key: 'concepto', label: 'Descripción' },
+      { key: 'usuario', label: 'Usuario' }, { key: 'ingreso', label: 'Ingreso (+)', tipo: 'dinero' }, { key: 'egreso', label: 'Egreso (−)', tipo: 'dinero' }, { key: 'saldo', label: 'Saldo', tipo: 'dinero' }],
+    async calcular(f) {
+      const cta = await uno<{ codigo: string; nombre: string; banco: string | null; numero: string }>(
+        `SELECT k.codigo, k.nombre, b.nombre banco, k.numero FROM core.cuenta_caja k LEFT JOIN core.banco b ON b.codigo = k.banco
+         WHERE ($1::text IS NULL OR k.codigo = $1) AND ($1::text IS NOT NULL OR k.activo) ORDER BY k.orden, k.codigo LIMIT 1`, [f.cuenta ?? null]);
+      if (!cta) throw Object.assign(new Error('Elige la cuenta.'), { status: 422 });
+      const inicial = num((await uno<{ s: string }>(`SELECT coalesce(sum(monto), 0) s FROM core.movimiento_caja WHERE cuenta = $1 AND estado = 'VIGENTE' AND ${diaLima('creado_en')} < $2::date`, [cta.codigo, f.desde]))?.s);
+      const movs = await q<Record<string, string>>(`SELECT to_char(m.creado_en AT TIME ZONE 'America/Lima', 'YYYY-MM-DD HH24:MI') fecha, m.codigo, m.tipo, m.concepto, u.nombre usuario, m.monto
+        FROM core.movimiento_caja m JOIN core.usuario u ON u.id = m.usuario_id
+        WHERE m.cuenta = $1 AND m.estado = 'VIGENTE' AND ${diaLima('m.creado_en')} BETWEEN $2::date AND $3::date ORDER BY m.creado_en, m.codigo`, [cta.codigo, f.desde, f.hasta]);
+      let saldo = inicial;
+      const filas = [{ fecha: f.desde, codigo: '—', tipo: 'Saldo inicial', concepto: 'Saldo al inicio del período', usuario: '', ingreso: null, egreso: null, saldo: Number(inicial.toFixed(2)) },
+        ...movs.map((m) => { const v = num(m.monto); saldo += v;
+          return { fecha: m.fecha, codigo: m.codigo, tipo: TIPO_MOV[m.tipo] ?? m.tipo, concepto: m.concepto, usuario: m.usuario, ingreso: v > 0 ? v : null, egreso: v < 0 ? -v : null, saldo: Number(saldo.toFixed(2)) }; })];
+      const ingresos = movs.reduce((s, m) => s + Math.max(0, num(m.monto)), 0), egresos = movs.reduce((s, m) => s + Math.max(0, -num(m.monto)), 0);
+      return { filas, resumen: { cuenta: [cta.nombre, cta.banco, cta.numero].filter(Boolean).join(' · '), saldoInicial: Number(inicial.toFixed(2)),
+        ingresos: Number(ingresos.toFixed(2)), egresos: Number(egresos.toFixed(2)), saldoFinal: Number(saldo.toFixed(2)), movimientos: movs.length } };
+    },
+  },
+  /* ---------- Reclamos: estadística mensual y detalle ---------- */
+  'V-05': {
+    titulo: 'Reclamos de clientes por mes', permiso: 'reclamos.ver',
+    columnas: [{ key: 'mes', label: 'Mes' }, { key: 'reclamos', label: 'N.° de reclamos', tipo: 'num' }, { key: 'part', label: '% del año', tipo: 'pct' }],
+    async calcular(f0) {
+      const f = delAnio(f0);
+      const det = await q<Record<string, string>>(`SELECT ${diaLima('r.creado_en')}::text fecha, r.codigo, coalesce(p.codigo, '—') pedido, c.nombre cliente,
+          coalesce(t.nombre, r.tipo) motivo, r.estado, extract(month FROM r.creado_en AT TIME ZONE 'America/Lima')::int mes
+        FROM core.reclamo r JOIN core.cliente c ON c.id = r.cliente_id LEFT JOIN core.pedido p ON p.id = r.pedido_id LEFT JOIN core.tipo_reclamo t ON t.codigo = r.tipo
+        WHERE ${diaLima('r.creado_en')} BETWEEN $1::date AND $2::date ORDER BY r.creado_en DESC`, [f.desde, f.hasta]);
+      const total = det.length;
+      const filas = MESES.map((mes, i) => { const n = det.filter((d) => num(d.mes) === i + 1).length; return { mes, reclamos: n, part: total ? n / total : 0 }; });
+      // Promedio sobre los meses ya transcurridos del año (el año en curso no cuenta los meses que faltan).
+      const actual = haceDias(0);
+      const meses = f.anio === Number(actual.slice(0, 4)) ? Number(actual.slice(5, 7)) : 12;
+      const conDatos = filas.slice(0, meses);
+      const pico = [...conDatos].sort((a, b) => b.reclamos - a.reclamos)[0], valle = [...conDatos].sort((a, b) => a.reclamos - b.reclamos)[0];
+      return { filas, resumen: { anio: f.anio, total, promedio: meses ? total / meses : 0, pico: pico ? `${pico.mes} (${pico.reclamos})` : '—', valle: valle ? `${valle.mes} (${valle.reclamos})` : '—',
+        tabla: { titulo: 'Detalle de reclamos', columnas: [{ key: 'fecha', label: 'Fecha', tipo: 'fecha' }, { key: 'codigo', label: 'Reclamo' }, { key: 'pedido', label: 'Pedido' },
+          { key: 'cliente', label: 'Cliente' }, { key: 'motivo', label: 'Motivo' }, { key: 'estado', label: 'Estado' }],
+          filas: det.map((d) => ({ fecha: d.fecha, codigo: d.codigo, pedido: d.pedido, cliente: d.cliente, motivo: d.motivo, estado: ESTADO_RECLAMO[d.estado] ?? d.estado })) } } };
+    },
+  },
   'G-01': {
     titulo: 'Resumen ejecutivo del período', permiso: 'dashboard.ver',
     columnas: [{ key: 'indicador', label: 'Indicador' }, { key: 'actual', label: 'Período', tipo: 'dinero' }, { key: 'anterior', label: 'Período anterior', tipo: 'dinero' }, { key: 'variacion', label: 'Variación', tipo: 'pct' }],
@@ -639,7 +864,8 @@ export async function rutasReportes(app: FastifyInstance) {
       // Personal (no clientes): para filtrar el flujo de caja por quien cobró o pagó.
       interno ? q('SELECT nombre FROM core.usuario WHERE cliente_id IS NULL ORDER BY nombre') : [],
     ]);
-    return { categorias, productos, clientes, vendedores: vendedores.map((v) => (v as { nombre: string }).nombre), usuarios: usuarios.map((v) => (v as { nombre: string }).nombre) };
+    const cuentas = p.has('caja.grande.ver') ? await q("SELECT codigo, nombre FROM core.cuenta_caja ORDER BY activo DESC, orden, codigo") : [];
+    return { categorias, productos, clientes, vendedores: vendedores.map((v) => (v as { nombre: string }).nombre), usuarios: usuarios.map((v) => (v as { nombre: string }).nombre), cuentas };
   });
 
   /**

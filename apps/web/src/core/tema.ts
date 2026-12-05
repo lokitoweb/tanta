@@ -56,6 +56,10 @@ export const TEMAS: Record<string, Tema> = {
   neobrutal: { nombre: 'Neo brutal pastel', primario: '#FF5C8A', acento: '#FFD23F', menu: '#FFFFFF', menuTexto: '#111111', menuSuave: '#555555', menuIcono: '#222222', fondo: '#FFF4D6' },
   neon: { nombre: 'Neón nocturno', primario: '#7B2FF7', acento: '#00F0FF', menu: '#120B24', menuTexto: '#EDE9FF', menuSuave: '#8C7FB5', menuIcono: '#B5A9E0', fondo: '#0B0716', modo: 'oscuro' },
   vino: { nombre: 'Ejecutivo vino y oro', primario: '#5B0E2D', acento: '#C9A227', menu: '#5B0E2D', menuTexto: '#F7E7C1', menuSuave: '#D9B98F', menuIcono: '#E6C7A1', fondo: '#F7F3EE' },
+  // Identidad azul de informe (pedido del ing, 05/12/2026): menú azul, encabezados de tabla azul marino, filas intercaladas y totales celeste.
+  informe: { nombre: 'Azul informe (marino y celeste)', primario: '#1F3864', acento: '#2E75B6', menu: '#1F3864', menuTexto: '#DCE6F1', menuSuave: '#9DB3D3', menuIcono: '#BFD0E8', fondo: '#F4F7FB' },
+  banco: { nombre: 'Azul banco (estilo BBVA)', primario: '#004481', acento: '#1973B8', menu: '#072146', menuTexto: '#D4E3F4', menuSuave: '#8FA9C8', menuIcono: '#B3C9E2', fondo: '#F4F6F9' },
+  word: { nombre: 'Azul Word (tablas énfasis 1)', primario: '#2F5496', acento: '#4472C4', menu: '#203864', menuTexto: '#DDE6F5', menuSuave: '#9EB1D6', menuIcono: '#C0CEEA', fondo: '#F5F7FB' },
   tropical: { nombre: 'Tropical esmeralda y coral', primario: '#0F5132', acento: '#FF7A59', menu: '#0F5132', menuTexto: '#E6FFF4', menuSuave: '#9FE2C1', menuIcono: '#C2F0D9', fondo: '#F2FBF7' },
 };
 
@@ -72,6 +76,7 @@ export const ESTILOS: Record<string, { nombre: string; descripcion: string; tema
   neon: { nombre: 'Neón nocturno', descripcion: 'Oscuro morado con bordes y cifras neón', tema: 'neon' },
   ejecutivo: { nombre: 'Ejecutivo vino y oro', descripcion: 'Sobrio, ordenado, detalles dorados', tema: 'vino' },
   tropical: { nombre: 'Tropical', descripcion: 'Tarjetas de color llenas, fresco y redondo', tema: 'tropical' },
+  informe: { nombre: 'Informe azul', descripcion: 'Menú azul, títulos y encabezados de tabla en azul, filas intercaladas y totales resaltados', tema: 'informe' },
 };
 
 export function aplicarMarca(marca: { colorPrimario?: string; colorAcento?: string; colorTarjeta?: string; tema?: string; estilo?: string } | undefined): void {

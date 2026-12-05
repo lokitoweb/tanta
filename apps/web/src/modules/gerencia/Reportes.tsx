@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/core/api';
 import { exportarExcel, exportarPdf } from '@/core/exportar';
-import { money, pct } from '@/core/format';
+import { money, num, pct } from '@/core/format';
 import { Boton, Encabezado, Insignia, Tarjeta, TablaEsqueleto, Vacio } from '@/ui/primitives';
 import { BarraFiltros, aQuery, rango, useEnVivo, type CampoFiltro, type Filtros } from '@/ui/Filtros';
-import { BarrasV, LineasMultiples } from '@/ui/charts';
+import { BarrasV, Dona, LineasMultiples } from '@/ui/charts';
 import { TablaReporte, type ColRep } from '@/ui/TablaReporte';
 import { Dialogo } from '@/ui/Dialogo';
 import { useApp } from '@/core/app-state';
@@ -80,7 +80,27 @@ const GRAFICOS: Record<string, { titulo: string; medidas: Array<[string, string]
   'G-14': { titulo: 'Utilidad por categoría, mes a mes', medidas: [['soles', 'Utilidad S/'], ['margen', 'Margen %']] },
   'G-15': { titulo: 'Ventas por producto, mes a mes', medidas: [['soles', 'Ventas S/'], ['unidades', 'Unidades']] },
   'G-16': { titulo: 'Rentabilidad mes a mes', medidas: [['utilidad', 'Utilidad bruta'], ['comparar', 'Ventas vs. costos vs. utilidad']] },
+  // Comparativos: una línea por año (2026, 2027…), mes a mes.
+  'G-17': { titulo: 'Ventas mensuales por año', medidas: [['soles', 'Ventas S/']] },
+  'G-18': { titulo: 'Gastos mensuales por año', medidas: [['soles', 'Gastos S/']] },
+  'V-05': { titulo: 'Reclamos por mes', medidas: [['reclamos', 'N.° de reclamos']] },
 };
+/** Estadísticas en torta: participación de cada parte (la tabla de abajo trae monto y %). */
+const TORTAS: Record<string, { titulo: string; unidades?: string }> = {
+  'E-01': { titulo: 'Participación de ventas por cliente' }, 'E-02': { titulo: 'Cobros por medio de pago' },
+  'E-03': { titulo: 'Producción por turno', unidades: 'unid.' }, 'E-04': { titulo: 'Entregas por turno', unidades: 'pedidos' }, 'E-05': { titulo: 'Documentos emitidos' },
+};
+function GraficoTorta({ codigo, res }: { codigo: string; res: Resultado }) {
+  const t = TORTAS[codigo];
+  const total = Number((res.resumen as { total?: number } | undefined)?.total ?? 0);
+  return (
+    <div className="reportes__grafico">
+      <div className="reportes__grafico-cab"><div><h3 className="card__title">{t.titulo}</h3><p className="card__sub">Participación en el período elegido</p></div></div>
+      <Dona partes={res.filas.map((f) => ({ label: String(f.nombre), valor: Number(f.valor) || 0 }))}
+        centro={t.unidades ? num(total) : money(total)} sub={t.unidades ?? 'Total'} />
+    </div>
+  );
+}
 const unidades = (n: number) => `${Math.round(n).toLocaleString('es-PE')} und.`;
 
 function GraficoAnual({ codigo, res, medida, onMedida }: { codigo: string; res: Resultado; medida?: string; onMedida: (m: string) => void }) {
@@ -88,7 +108,10 @@ function GraficoAnual({ codigo, res, medida, onMedida }: { codigo: string; res: 
   const actual = g.medidas.some(([m]) => m === medida) ? medida! : g.medidas[0][0];
   const anio = String((res.resumen as { anio?: number } | undefined)?.anio ?? '');
   let cuerpo;
-  if (codigo === 'G-16') {
+  if (codigo === 'V-05') {
+    cuerpo = <BarrasV titulo={`${g.titulo} ${anio}`} etiquetas={MESES} formato={(n) => `${Math.round(n)} reclamo(s)`} formatoEje={(n) => String(Math.round(n))} colorNegativo={false}
+      series={[{ nombre: 'Reclamos', valores: res.filas.map((f) => Number(f.reclamos) || 0), color: 'var(--tanta-primario)' }]} />;
+  } else if (codigo === 'G-16') {
     const col = (k: string) => res.filas.map((f) => Number(f[k]) || 0);
     cuerpo = actual === 'comparar'
       ? <BarrasV titulo={`${g.titulo} ${anio}`} etiquetas={MESES} formato={money} series={[
@@ -108,21 +131,23 @@ function GraficoAnual({ codigo, res, medida, onMedida }: { codigo: string; res: 
     <div className="reportes__grafico">
       <div className="reportes__grafico-cab">
         <div><h3 className="card__title">{g.titulo} · {anio}</h3>
-          <p className="card__sub">{codigo === 'G-16' ? 'Barras en rojo: meses con pérdida' : 'Toca una serie en la leyenda para ocultarla o mostrarla'}</p></div>
-        <div className="segmentado" role="group" aria-label="Qué mostrar">
+          <p className="card__sub">{codigo === 'G-16' ? 'Barras en rojo: meses con pérdida' : codigo === 'V-05' ? 'Cuántos reclamos hubo cada mes' : 'Toca una serie en la leyenda para ocultarla o mostrarla'}</p></div>
+        {g.medidas.length > 1 && <div className="segmentado" role="group" aria-label="Qué mostrar">
           {g.medidas.map(([m, label]) => <button key={m} type="button" className={actual === m ? 'is-active' : ''} aria-pressed={actual === m} onClick={() => onMedida(m)}>{label}</button>)}
-        </div>
+        </div>}
       </div>
       {cuerpo}
     </div>
   );
 }
 
-const GRUPOS: Record<string, string> = { G: 'Gerencia', V: 'Ventas y cobranza', A: 'Almacén', P: 'Producción', M: 'Maestros' };
+const GRUPOS: Record<string, string> = { E: 'Estadísticas', G: 'Gerencia', V: 'Ventas y cobranza', C: 'Caja y cuentas', A: 'Almacén', P: 'Producción', M: 'Maestros' };
 // Qué filtros tiene sentido mostrar en cada reporte (el resto no los usa).
 const CAMPOS: Record<string, CampoFiltro[]> = {
   'G-06': ['cliente', 'vendedor', 'canal', 'condicion', 'estadoPago'],
   'G-14': ['anio', 'vendedor'], 'G-15': ['anio', 'categoria', 'top', 'vendedor'], 'G-16': ['anio', 'categoria', 'vendedor'],
+  'E-01': ['categoria', 'vendedor'], 'E-02': [], 'E-03': [], 'E-04': [], 'E-05': [],
+  'G-17': ['sinFechas', 'categoria', 'vendedor'], 'G-18': ['sinFechas'], 'G-19': [], 'C-01': [], 'C-02': ['cuenta'], 'V-05': ['anio'],
   'G-08': [], 'G-09': ['categoria'], 'G-10': [], 'G-11': [], 'G-12': [], 'G-13': [], 'V-01': ['cliente'], 'V-02': ['cliente'], 'V-04': ['caja', 'usuario'], 'A-01': ['producto'], 'A-02': [], 'P-01': [], 'P-02': ['producto'], 'M-01': ['producto'],
 };
 
@@ -131,6 +156,15 @@ const RESUMEN: Record<string, (r: Record<string, unknown>) => Array<[string, str
     ['Margen', pct(r.margen as number)], ['Por cobrar', String(r.porCobrar)], ['Ventas con margen negativo', String(r.ventasConMargenNegativo)]],
   // Flujo por medio de pago: totales por cada medio (Efectivo, Yape, Transferencia, Plin…) y el saldo del periodo.
   'V-04': (r) => [['Total ingresos', money(r.ingresos as number)], ['Total egresos', money(r.egresos as number)], ['Saldo del periodo', money(r.saldo as number)]],
+  'E-01': (r) => [['Total ventas netas', money(r.total as number)], ['Clientes en la torta', String(r.partes)]],
+  'E-02': (r) => [['Total recaudado', money(r.total as number)]],
+  'E-03': (r) => [['Total producido', `${num(r.total as number)} unid.`]],
+  'E-04': (r) => [['Pedidos entregados', num(r.total as number)]],
+  'E-05': (r) => [['Total documentado (con IGV)', money(r.total as number)]],
+  'G-19': (r) => [['Producción (S/)', money(r.produccion as number)], ['Ingresos', money(r.ingresos as number)], ['Egresos', money(r.costo as number)], ['Utilidad', money(r.utilidad as number)], ['Compras de insumos', money(r.compras as number)]],
+  'C-01': (r) => [['Liquidaciones', String(r.liquidaciones)], ['Total cobrado', money(r.cobrado as number)], ['Diferencia de efectivo', money(r.diferencia as number)], ['Medio predominante', String(r.predominante)]],
+  'C-02': (r) => [['Cuenta', String(r.cuenta)], ['Saldo inicial', money(r.saldoInicial as number)], ['Total ingresos (+)', money(r.ingresos as number)], ['Total egresos (−)', money(r.egresos as number)], ['Saldo final', money(r.saldoFinal as number)]],
+  'V-05': (r) => [['Año', String(r.anio)], ['Total de reclamos', String(r.total)], ['Promedio mensual', (r.promedio as number).toFixed(2)], ['Mes con más reclamos', String(r.pico)], ['Mes con menos', String(r.valle)]],
   'G-16': (r) => [['Año', String(r.anio)], ['Ventas netas', money(r.ventas as number)], ['Costos totales', money(r.costo as number)], ['Utilidad bruta', money(r.utilidad as number)], ['Margen', pct(r.margen as number)]],
   'G-09': (r) => [['Margen de contribución', pct(r.margenContribucion as number)], ['Punto de equilibrio', money(r.puntoEquilibrio as number)], ['Estado', r.cubierto ? 'Cubierto' : 'Por debajo']],
   'G-10': (r) => [['Merma valorizada', money(r.mermaValorizada as number)], ['% de la producción', pct(r.pctProduccion as number)]],
@@ -221,6 +255,9 @@ export function Reportes() {
               </table></div>
             </Tarjeta>
           )}
+          {res && !error && res.codigo === codigo && TORTAS[codigo] && res.filas.length > 0 && (
+            <Tarjeta><GraficoTorta codigo={codigo} res={res} /></Tarjeta>
+          )}
           {res && !error && res.codigo === codigo && GRAFICOS[codigo] && res.filas.length > 0 && (
             <Tarjeta><GraficoAnual codigo={codigo} res={res} medida={filtros.medida} onMedida={(medida) => setFiltros({ ...filtros, medida })} /></Tarjeta>
           )}
@@ -230,9 +267,18 @@ export function Reportes() {
               : catalogoCargado && !codigo ? <Vacio titulo="Sin reportes disponibles" detalle="Tu rol no tiene reportes asignados." icono="report" />
               : !res ? <TablaEsqueleto />
               : res.filas.length === 0 ? <Vacio titulo="Sin resultados" detalle="No hay movimientos con estos filtros." icono="report" />
-                : <TablaReporte columnas={res.columnas} filas={res.filas}
+                : <TablaReporte columnas={res.columnas} filas={res.filas} totales={!['C-02', 'G-17', 'G-18'].includes(codigo)}
                   onFila={puedeAnular ? (f) => setAnular({ codigo: String(f.codigo), motivo: '' }) : undefined} />}
           </Tarjeta>
+          {res && !error && res.codigo === codigo && (() => {
+            const t = res.resumen?.tabla as { titulo: string; columnas: ColRep[]; filas: Array<Record<string, unknown>> } | undefined;
+            return t && t.filas.length > 0 && (
+              <Tarjeta padding="none">
+                <div className="card__head card__head--padded"><div><h3 className="card__title">{t.titulo}</h3></div></div>
+                <TablaReporte columnas={t.columnas} filas={t.filas} />
+              </Tarjeta>
+            );
+          })()}
         </div>
       </div>
 

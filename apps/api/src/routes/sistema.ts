@@ -70,9 +70,9 @@ const ESQUEMAS: Record<Seccion, z.ZodTypeAny> = {
     colorTarjeta: color.optional(),
     // Tema de la web (menú lateral y fondo): solo la web lo usa, la app móvil no.
     tema: z.enum(['terracota', 'petroleo', 'oliva', 'marino', 'grafito', 'nube', 'noche', 'carbon', 'dorado', 'corporativo', 'vibrante', 'neobrutal', 'neon', 'vino', 'tropical',
-      'masa', 'olivo', 'harina', 'medianoche', 'ciruela', 'cafe', 'campo', 'pizarra']).optional(),
+      'masa', 'olivo', 'harina', 'medianoche', 'ciruela', 'cafe', 'campo', 'pizarra', 'informe', 'banco', 'word']).optional(),
     // Estilo de la web (forma: letra, esquinas, tarjetas, botones); solo la web.
-    estilo: z.enum(['clasico', 'corporativo', 'premium', 'vibrante', 'neobrutal', 'neon', 'ejecutivo', 'tropical']).optional(),
+    estilo: z.enum(['clasico', 'corporativo', 'premium', 'vibrante', 'neobrutal', 'neon', 'ejecutivo', 'tropical', 'informe']).optional(),
     logoId: z.string().uuid().nullable(), iconoId: z.string().uuid().nullable(),
     // Fondos rotativos del ingreso, en orden. Vacío = los que trae el sistema.
     fondosIngreso: z.array(z.string().uuid()).max(8).default([]), fondoSegundos: z.number().int().min(3).max(30).default(7) }),

@@ -1994,3 +1994,35 @@ html[data-menu="claro"] .brandmark--dark .brandmark__pill { background: #2B1D16;
 :is(.t-estado--danger, .mini-stat b.t-estado--danger) { color: var(--tanta-state-danger); }
 :is(.t-estado--warn, .mini-stat b.t-estado--warn) { color: var(--tanta-state-warn); }
 :is(.t-estado--ok, .mini-stat b.t-estado--ok) { color: var(--tanta-state-ok); }
+
+/* ============================================================
+   Tablas y títulos con jerarquía de color (pedido del ing, 05/12/2026), en todas las paletas:
+   encabezado de tabla en el color principal (oscurecido) con texto que contrasta, filas intercaladas,
+   fila TOTAL GENERAL resaltada y títulos de tarjeta en el color de la marca. Se imprime igual (PDF).
+   ============================================================ */
+:root { --tabla-cab: color-mix(in srgb, var(--tanta-primario) 86%, #000); --tabla-cab-texto: var(--tanta-sobre-primario); }
+.table th {
+  background: var(--tabla-cab); color: var(--tabla-cab-texto); font-size: .75rem; font-weight: 700; letter-spacing: .01em;
+  text-transform: none; border-bottom: 0; padding-top: 10px; padding-bottom: 10px;
+}
+.table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--tanta-primario) 6%, transparent); }
+.table tbody tr:hover td { background: color-mix(in srgb, var(--tanta-primario) 12%, transparent); }
+.table tfoot td {
+  background: color-mix(in srgb, var(--tanta-primario) 15%, var(--tanta-surface-card, #fff)); color: var(--tanta-primario-texto);
+  border-top: 2px solid color-mix(in srgb, var(--tanta-primario) 40%, transparent); font-weight: 700;
+}
+.table tfoot strong { color: inherit; }
+.card__title { color: var(--tanta-primario-texto); font-weight: 700; }
+html[data-modo="oscuro"] .card__title, html[data-modo="oscuro"] .table tfoot td { color: var(--tanta-primario); }
+.table, .table th, .table td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+/* Estilo «Informe azul»: tarjetas con franja superior azul, KPI y encabezados de sección en azul. */
+html[data-estilo="informe"] .card { border-top: 3px solid var(--tanta-primario); }
+html[data-estilo="informe"] .kpi__label, html[data-estilo="informe"] .mini-stat span { color: var(--tanta-primario-texto); font-weight: 700; }
+html[data-estilo="informe"] .encabezado h1, html[data-estilo="informe"] h1 { color: var(--tanta-primario-texto); }
+html[data-estilo="informe"] .card__sub { color: color-mix(in srgb, var(--tanta-primario) 55%, var(--tanta-text-muted)); }
+/* Series de gráficos: 8 colores bien distintos (tortas, líneas por año, barras). */
+:root { --tanta-serie-1: #2E86C1; --tanta-serie-2: #27AE60; --tanta-serie-3: #F39C12; --tanta-serie-4: #8E44AD;
+  --tanta-serie-5: #E74C3C; --tanta-serie-6: #16A085; --tanta-serie-7: #34495E; --tanta-serie-8: #95A5A6; }
+html[data-modo="oscuro"] { --tanta-serie-1: #5DADE2; --tanta-serie-2: #58D68D; --tanta-serie-3: #F5B041; --tanta-serie-4: #BB8FCE;
+  --tanta-serie-5: #EC7063; --tanta-serie-6: #48C9B0; --tanta-serie-7: #AEB6BF; --tanta-serie-8: #D5DBDB; }

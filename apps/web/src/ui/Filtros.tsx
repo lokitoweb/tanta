@@ -5,9 +5,12 @@ import { SelectorFechas } from '@/ui/SelectorFechas';
 export interface Filtros { desde: string; hasta: string; categoria?: string; producto?: string; cliente?: string; vendedor?: string;
   /** Registro de ventas. */ canal?: string; condicion?: string; estadoPago?: string;
   /** Reportes anuales: año, S/ · % · unidades y Top N. */ anio?: string; medida?: string; top?: string;
-  /** Flujo por medio de pago: caja chica o grande, y quien cobró o pagó. */ caja?: string; usuario?: string }
-export type CampoFiltro = 'categoria' | 'producto' | 'cliente' | 'vendedor' | 'anio' | 'canal' | 'condicion' | 'estadoPago' | 'top' | 'caja' | 'usuario';
-interface Opciones { categorias: Array<{ id: string; nombre: string }>; productos: Array<{ id: string; nombre: string }>; clientes: Array<{ id: string; nombre: string }>; vendedores: string[]; usuarios?: string[] }
+  /** Flujo por medio de pago: caja chica o grande, y quien cobró o pagó. */ caja?: string; usuario?: string;
+  /** Movimiento de cuenta: cuenta de caja grande. */ cuenta?: string }
+/** sinFechas: reportes que no se filtran por fecha (comparativos de todos los años). */
+export type CampoFiltro = 'categoria' | 'producto' | 'cliente' | 'vendedor' | 'anio' | 'canal' | 'condicion' | 'estadoPago' | 'top' | 'caja' | 'usuario' | 'cuenta' | 'sinFechas';
+interface Opciones { categorias: Array<{ id: string; nombre: string }>; productos: Array<{ id: string; nombre: string }>; clientes: Array<{ id: string; nombre: string }>; vendedores: string[]; usuarios?: string[];
+  cuentas?: Array<{ codigo: string; nombre: string }> }
 
 // Fecha local (Lima), no UTC: de noche el UTC ya es "mañana".
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -34,7 +37,11 @@ export function BarraFiltros({ valor, onChange, campos = ['categoria', 'producto
             {Array.from({ length: 6 }, (_, i) => anioActual - i).map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
         </label>
-      ) : <div className="filtros__campo"><span>Fechas</span><SelectorFechas valor={valor} onChange={(r) => onChange({ ...valor, ...r })} /></div>}
+      ) : campos.includes('sinFechas') ? null : <div className="filtros__campo"><span>Fechas</span><SelectorFechas valor={valor} onChange={(r) => onChange({ ...valor, ...r })} /></div>}
+      {campos.includes('cuenta') && (
+        <label className="filtros__campo"><span>Cuenta</span>
+          <select value={valor.cuenta ?? ''} onChange={(e) => set('cuenta', e.target.value)}><option value="">{op?.cuentas?.[0]?.nombre ?? 'Primera cuenta'}</option>{op?.cuentas?.slice(1).map((c) => <option key={c.codigo} value={c.codigo}>{c.nombre}</option>)}</select>
+        </label>)}
       {campos.includes('categoria') && (
         <label className="filtros__campo"><span>Categoría</span>
           <select value={valor.categoria ?? ''} onChange={(e) => set('categoria', e.target.value)}><option value="">Todas</option>{op?.categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select>
