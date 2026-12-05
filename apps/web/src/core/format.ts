@@ -61,14 +61,15 @@ export function iniciales(nombre: string): string {
 }
 
 
-/** Cantidades de receta con unidad legible: 0.102 kg se muestra como 102 g. */
+/** Cantidades de receta con unidad legible y 4 decimales (Informe del ing): 0.1025 kg se muestra como 102.5 g. */
 export function cantidad(valor: number, unidad: string): string {
-  if (unidad === 'KG' && valor < 1) return `${Math.round(valor * 1000)} g`;
-  if (unidad === 'L' && valor < 1) return `${Math.round(valor * 1000)} ml`;
+  const g = (x: number) => (x * 1000).toLocaleString('es-PE', { maximumFractionDigits: 1 });
+  if (unidad === 'KG' && valor < 1) return `${g(valor)} g`;
+  if (unidad === 'L' && valor < 1) return `${g(valor)} ml`;
   if (unidad === 'UNIDAD' && valor < 10) {
     return `${valor.toLocaleString('es-PE', { maximumFractionDigits: 2 })} u`;
   }
-  return `${valor.toLocaleString('es-PE', { maximumFractionDigits: 3 })} ${unidad.toLowerCase()}`;
+  return `${valor.toLocaleString('es-PE', { maximumFractionDigits: 4 })} ${unidad.toLowerCase()}`;
 }
 
 /**
@@ -102,8 +103,11 @@ export function partesQueSuman(partes: number[], total: number): number[] {
 // Kárdex (formato del Excel de CPP): cantidades y costo unitario con 3 decimales.
 const PEN3 = new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN', minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const NUM3 = new Intl.NumberFormat('es-PE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const NUM4F = new Intl.NumberFormat('es-PE', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
 const PEN4 = new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN', minimumFractionDigits: 4, maximumFractionDigits: 4 });
 /** OBS-03: precio por unidad base; bajo S/ 1 con 4 decimales (agua S/ 0.0028 no se ve como S/ 0.00). */
 export const moneyUnit = (n: number) => (Number.isFinite(n) && n !== 0 && Math.abs(n) < 1 ? PEN4.format(n) : money(n));
 export const money3 = (n: number) => (Number.isFinite(n) ? PEN3.format(Math.abs(n) < 0.0005 ? 0 : n) : '—');
 export const num3 = (n: number) => NUM3.format(n ?? 0);
+/** Cantidades de insumo en el kárdex: 4 decimales fijos. */
+export const num4 = (n: number) => NUM4F.format(n ?? 0);

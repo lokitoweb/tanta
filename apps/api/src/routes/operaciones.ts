@@ -144,7 +144,7 @@ export async function cierreOP(c: Cliente, e: DatosCierre) {
       );
       await c.query('UPDATE core.insumo SET stock = $1, actualizado_en = now() WHERE id = $2',
         [nuevoSaldo.toFixed(6), l.insumo_id]);
-      consumidos.push({ insumo: l.insumo, cantidad: Number(cantidadUsada.toFixed(3)) });
+      consumidos.push({ insumo: l.insumo, cantidad: Number(cantidadUsada.toFixed(4)) });
       costoInsumos += -valor;
     }
 
@@ -1165,7 +1165,7 @@ export async function rutasOperaciones(app: FastifyInstance) {
           );
           await c.query('UPDATE core.insumo SET stock = $1, cpp = $2, actualizado_en = now() WHERE id = $3',
             [nuevoSaldo.toFixed(6), nuevoCpp.toFixed(6), m.insumoId]);
-          return { insumo: ins.nombre, tipo, diferencia: Number(delta.toFixed(3)), saldo: Number(nuevoSaldo.toFixed(3)), cpp: Number(nuevoCpp.toFixed(4)) };
+          return { insumo: ins.nombre, tipo, diferencia: Number(delta.toFixed(4)), saldo: Number(nuevoSaldo.toFixed(4)), cpp: Number(nuevoCpp.toFixed(4)) };
         }),
       );
       invalidar('cat:'); // stock, CPP y costos nuevos se ven al instante, no tras el TTL

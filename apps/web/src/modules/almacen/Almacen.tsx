@@ -165,7 +165,7 @@ function RegistrarMovimiento({ insumos, onCerrar, onListo }: { insumos: Insumo[]
           </select>
         </label>
         <label className="field"><span className="field__label">{tipo === 'CONTEO' ? `Cantidad contada (${ins?.unidad ?? ''})` : `Cantidad (${ins?.unidad ?? ''})`}</span>
-          <input className="field__input" type="number" inputMode="decimal" min="0" step="0.001" required value={cantidad} onChange={(e) => setCantidad(e.target.value)} />
+          <input className="field__input" type="number" inputMode="decimal" min="0" step="0.0001" required value={cantidad} onChange={(e) => setCantidad(e.target.value)} />
         </label>
         {tipo === 'CONTEO' && ins && cantidad !== '' && (
           <p className="dialogo__nota">Diferencia contra el sistema: <strong>{num2(n - ins.stock)} {ins.unidad}</strong> (se registra como ajuste).</p>

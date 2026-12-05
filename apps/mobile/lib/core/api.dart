@@ -783,6 +783,13 @@ String dinero(num v) {
   return 'S/ $entero.${partes[1]}';
 }
 
+/// Cantidad de insumo con hasta 4 decimales, sin ceros de más: 12.5, 0.1025, 3.
+String cantidad4(Object? v) {
+  final n = v is num ? v : num.tryParse('${v ?? ''}') ?? 0;
+  if (n == n.roundToDouble()) return n.toInt().toString();
+  return n.toStringAsFixed(4).replaceFirst(RegExp(r'0+$'), '');
+}
+
 String porcentaje(num v, [int decimales = 1]) => '${(v * 100).toStringAsFixed(decimales)} %';
 
 /// Fecha de negocio en formato local: 2026-11-01 se muestra como 01/11/26.

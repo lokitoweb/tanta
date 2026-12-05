@@ -631,7 +631,7 @@ class _PanelInicio extends StatelessWidget {
     }
     if (trabajaAlmacen(api)) {
       final ins = ((datos['insumos'] as List?) ?? const []).where((i) => i['estado'] == 'BAJO_MINIMO').take(5);
-      return [const _Fila('Insumos por reponer'), for (final i in ins) _Fila(txt(i['nombre']), detalle: 'mínimo ${i['minimo']}', valor: '${i['stock']} ${i['unidad']}')];
+      return [const _Fila('Insumos por reponer'), for (final i in ins) _Fila(txt(i['nombre']), detalle: 'mínimo ${cantidad4(i['minimo'])}', valor: '${cantidad4(i['stock'])} ${i['unidad']}')];
     }
     if (api.puede('pedidos.ver')) {
       final ps = ((datos['pedidos'] as List?) ?? const []).take(5);

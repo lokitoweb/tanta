@@ -9,6 +9,12 @@ import type { Receta } from '@/core/types';
 
 interface Linea { insumoId: string; cantidad: string; unidad: string }
 
+/** Líneas editables de una receta: cada una en la unidad en que se registró (gr, ml…), no en la base. */
+const aLineas = (r: Receta): Linea[] => r.lineas.map((l) => {
+  const x = l as typeof l & { unidadReceta?: string | null; cantidadOriginal?: number | null };
+  return { insumoId: l.insumoId, cantidad: String(x.cantidadOriginal ?? l.cantidad), unidad: x.unidadReceta ?? l.unidad };
+});
+
 const ETIQUETA: Record<string, string> = { KG: 'kg', GR: 'gr', L: 'L', ML: 'ml', UNIDAD: 'unid', BALON: 'balón' };
 
 /** Crea una versión nueva de la receta. Al guardar, el API convierte unidades y recalcula el costo. */
@@ -17,11 +23,9 @@ export function EditorReceta({ receta, onCerrar }: { receta: Receta; onCerrar: (
   const { unidades } = useCatalogos();
   const [rend, setRend] = useState(String(receta.rendimiento));
   const [merma, setMerma] = useState(String(Math.round(receta.mermaEstandar * 1000) / 10));
-  // Cada línea se muestra en la unidad en que se registró (gr, ml…), no en la base.
-  const [lineas, setLineas] = useState<Linea[]>(receta.lineas.map((l) => {
-    const x = l as typeof l & { unidadReceta?: string | null; cantidadOriginal?: number | null };
-    return { insumoId: l.insumoId, cantidad: String(x.cantidadOriginal ?? l.cantidad), unidad: x.unidadReceta ?? l.unidad };
-  }));
+  const [lineas, setLineas] = useState<Linea[]>(aLineas(receta));
+  // Informe del ing (05/12/2026): la mayoría de recetas son casi iguales; se parte de otra y se cambia lo distinto.
+  const [copiada, setCopiada] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
   const insumos = dataset.insumos;
@@ -36,6 +40,16 @@ export function EditorReceta({ receta, onCerrar }: { receta: Receta; onCerrar: (
     if (k === 'insumoId') return { ...l, insumoId: v, unidad: insumos.find((x) => x.id === v)?.unidad ?? '' };
     return { ...l, [k]: v };
   }));
+  const otras = dataset.recetas.filter((r) => r.productoId !== receta.productoId && r.lineas.length > 0);
+  const copiar = (id: string) => {
+    const o = otras.find((r) => r.id === id);
+    if (!o) return;
+    if (lineas.some((l) => l.insumoId) && !window.confirm(`Se reemplazan los insumos de esta receta por los de «${o.producto}». ¿Continuar?`)) return;
+    setLineas(aLineas(o));
+    if (!desdeMasa) setRend(String(o.rendimiento));
+    setMerma(String(Math.round(o.mermaEstandar * 1000) / 10));
+    setCopiada(o.producto);
+  };
   const libres = (actual: string) => insumos.filter((x) => x.id === actual || !lineas.some((l) => l.insumoId === x.id));
 
   const guardar = async () => {
@@ -60,6 +74,14 @@ export function EditorReceta({ receta, onCerrar }: { receta: Receta; onCerrar: (
         <Boton variant="primary" onClick={() => void guardar()} disabled={guardando || lineas.length === 0 || lineas.some((l) => !l.insumoId || !(Number(l.cantidad) > 0))}>
           {guardando ? 'Guardando…' : primera ? 'Guardar receta' : `Guardar versión ${receta.version + 1}`}</Boton></>}>
       <div className="form form--2col form--dialogo">
+        {otras.length > 0 && (
+          <label className="field field--ancho"><span className="field__label">Copiar de la receta de…</span>
+            <select className="field__input" value="" onChange={(e) => copiar(e.target.value)}>
+              <option value="">{copiada ? `Copiada de ${copiada}` : 'Elige un producto (opcional)'}</option>
+              {otras.map((r) => <option key={r.id} value={r.id}>{r.producto}</option>)}
+            </select>
+            <span className="field__ayuda">{copiada ? 'Se cargaron sus insumos, cantidades y merma: cambia lo que sea distinto y guarda.' : 'Carga los insumos, cantidades y merma de otra receta para no escribirlos de nuevo. No se guarda nada hasta que pulses Guardar.'}</span></label>
+        )}
         {desdeMasa ? (
           <div className="field"><span className="field__label">Unidades por lote</span>
             <span className="field__input field__input--info">Se calculan solas: masa del lote ÷ {pesoMasaG} g</span>

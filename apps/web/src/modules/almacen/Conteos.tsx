@@ -64,7 +64,7 @@ export function Conteos() {
               return (
                 <tr key={i.id}>
                   <td>{i.nombre}</td><td className="t-right">{num(i.stock)} {i.unidad.toLowerCase()}</td>
-                  <td><input className="field__input t-right" type="number" min="0" step="0.001" value={v} onChange={(e) => setContado({ ...contado, [i.id]: e.target.value })} /></td>
+                  <td><input className="field__input t-right" type="number" min="0" step="0.0001" value={v} onChange={(e) => setContado({ ...contado, [i.id]: e.target.value })} /></td>
                   <td className={`t-right ${d && d < 0 ? 't-neg' : ''}`}>{d === null ? '—' : Math.abs(d) < 0.0005 ? 'OK' : num(d)}</td>
                 </tr>
               );

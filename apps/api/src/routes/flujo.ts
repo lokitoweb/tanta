@@ -891,7 +891,7 @@ export async function rutasFlujo(app: FastifyInstance) {
     const insumos = lineas.map((l) => {
       const consumo = num(l.cantidad) * lotes;
       return { insumoId: l.id, insumo: l.nombre, unidad: l.unidad, pctPanadero: l.pct_panadero === null ? null : num(l.pct_panadero),
-        consumo: Math.round(consumo * 1000) / 1000, costo: Math.round(consumo * num(l.cpp) * 100) / 100, stock: num(l.stock), falta: consumo > num(l.stock) };
+        consumo: Math.round(consumo * 10000) / 10000, costo: Math.round(consumo * num(l.cpp) * 100) / 100, stock: num(l.stock), falta: consumo > num(l.stock) };
     });
     const costoInsumos = insumos.reduce((s, i) => s + i.costo, 0);
     const neto = num(r.precio_con_igv) / (1 + num(r.igv || '0.18'));
@@ -990,7 +990,7 @@ export async function rutasFlujo(app: FastifyInstance) {
           if (!det) throw Object.assign(new Error('Un insumo no pertenece a la requisición.'), { status: 422 });
           const ins = (await c.query<{ nombre: string; stock: string; cpp: string }>('SELECT nombre, stock, cpp FROM core.insumo WHERE id = $1 FOR UPDATE', [l.insumoId])).rows[0];
           const saldo = num(ins.stock) - l.cantidad;
-          if (saldo < -1e-6) throw Object.assign(new Error(`Stock insuficiente de ${ins.nombre}: hay ${num(ins.stock).toFixed(3)}, se quiere entregar ${l.cantidad}.`), { status: 409 });
+          if (saldo < -1e-6) throw Object.assign(new Error(`Stock insuficiente de ${ins.nombre}: hay ${num(ins.stock).toFixed(4)}, se quiere entregar ${l.cantidad}.`), { status: 409 });
           const cpp = num(ins.cpp);
           await c.query(`INSERT INTO core.movimiento_inventario
               (tipo,item_tipo,insumo_id,documento,cantidad,costo_unitario,valor,saldo_cantidad,saldo_valor,cpp,motivo_tipo,registrado_por)

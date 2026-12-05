@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '@/core/api';
 import { exportarExcel, exportarPdf } from '@/core/exportar';
 import { useApp } from '@/core/app-state';
-import { money, money3, num, num2, num3 } from '@/core/format';
+import { money, money3, num, num2, num4 } from '@/core/format';
 import { Boton, Encabezado, Insignia, Kpi, Tarjeta, TablaEsqueleto, Vacio, Buscador } from '@/ui/primitives';
 
 interface Mov { fecha: string; tipo: string; documento: string; almacen?: string; lote?: string; vence?: string; cantidad: number; costoUnitario?: number; valor?: number; saldoCantidad: number; saldoValor?: number; cpp?: number }
@@ -114,10 +114,10 @@ export function Kardex() {
                             <td className="t-muted">{m.fecha.slice(0, 16).replace('T', ' ')}</td>
                             <td><Insignia tono={t.tono}>{t.label}</Insignia>
                               <div className="kardex__doc"><span className="mono">{m.documento}</span>{m.almacen ? ` · ${m.almacen}` : ''}{m.lote ? ` · lote ${m.lote}${m.vence ? `, vence ${m.vence}` : ''}` : ''}</div></td>
-                            <td className="t-right t-pos">{m.cantidad > 0 ? num3(m.cantidad) : ''}</td>
+                            <td className="t-right t-pos">{m.cantidad > 0 ? num4(m.cantidad) : ''}</td>
                             {valoriza && <td className="t-right">{m.cantidad > 0 ? money3(m.costoUnitario ?? 0) : ''}</td>}
-                            <td className="t-right t-neg">{m.cantidad < 0 ? num3(-m.cantidad) : ''}</td>
-                            <td className="t-right"><strong>{num3(m.saldoCantidad)}</strong></td>
+                            <td className="t-right t-neg">{m.cantidad < 0 ? num4(-m.cantidad) : ''}</td>
+                            <td className="t-right"><strong>{num4(m.saldoCantidad)}</strong></td>
                             {valoriza && <><td className="t-right">{money(m.saldoValor ?? 0)}</td><td className="t-right"><strong>{money3(m.cpp ?? 0)}</strong></td></>}
                           </tr>
                         );

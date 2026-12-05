@@ -339,7 +339,7 @@ class _AlmacenState extends State<Almacen> {
             ),
             const SizedBox(height: 6),
             Text(
-              '${stock.toStringAsFixed(1)} ${i['unidad']} · mínimo ${minimo.toStringAsFixed(0)}',
+              '${cantidad4(stock)} ${i['unidad']} · mínimo ${cantidad4(minimo)}',
               style: const TextStyle(fontSize: 12, color: TantaColors.textMuted),
             ),
             const SizedBox(height: 8),

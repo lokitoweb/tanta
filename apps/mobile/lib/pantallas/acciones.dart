@@ -208,7 +208,7 @@ class _BajaInventarioState extends State<BajaInventario> {
           initialValue: _item,
           isExpanded: true,
           decoration: InputDecoration(labelText: _producto ? 'Producto' : 'Insumo'),
-          items: [for (final i in items) DropdownMenuItem(value: '${i['id']}', child: Text('${i['nombre']} · stock ${i['stock']} ${i['unidad'] ?? ''}'))],
+          items: [for (final i in items) DropdownMenuItem(value: '${i['id']}', child: Text('${i['nombre']} · stock ${cantidad4(i['stock'])} ${i['unidad'] ?? ''}'))],
           onChanged: (v) => setState(() => _item = v),
         ),
         const SizedBox(height: 12),
@@ -354,7 +354,7 @@ class _RequisicionesState extends State<Requisiciones> {
         for (final l in lineas) Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: TextField(controller: ctrls[l['insumoId']], keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(labelText: '${l['insumo']} (${l['unidad']})', helperText: 'Pide ${l['solicitada']} · stock ${l['stock']}')),
+            decoration: InputDecoration(labelText: '${l['insumo']} (${l['unidad']})', helperText: 'Pide ${cantidad4(l['solicitada'])} · stock ${cantidad4(l['stock'])}')),
         ),
       ])),
       actions: [
@@ -916,7 +916,7 @@ class _ConteosState extends State<Conteos> {
       content: SizedBox(width: double.maxFinite, child: ListView(shrinkWrap: true, children: [
         const Text('Deja en blanco lo que no contaste.'),
         for (final i in insumos) TextField(controller: ctrls['${i['id']}'], keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(labelText: '${i['nombre']} (${i['unidad']})', helperText: 'Sistema: ${i['stock']}')),
+            decoration: InputDecoration(labelText: '${i['nombre']} (${i['unidad']})', helperText: 'Sistema: ${cantidad4(i['stock'])}')),
         TextField(controller: obs, maxLength: 200, decoration: const InputDecoration(labelText: 'Observación')),
       ])),
       actions: [
