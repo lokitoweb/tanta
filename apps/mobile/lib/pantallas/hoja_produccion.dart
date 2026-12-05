@@ -242,7 +242,19 @@ class _HojaProduccionState extends State<HojaProduccion> {
                         ),
                       ),
                     Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Text('Producción para el ${_dma(fecha)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                      // Informe del ing (05/12/2026): qué día se produce (hoy) y cuándo se entrega.
+                      Builder(builder: (_) {
+                        final t = turnos.where((x) => x['codigo'] == (h['turno'] ?? turno)).firstOrNull;
+                        final f = DateTime.tryParse(fecha);
+                        final prod = f == null ? fecha : (t?['diaAnterior'] == true ? f.subtract(const Duration(days: 1)) : f).toIso8601String().substring(0, 10);
+                        final hoy = DateTime.now().toIso8601String().substring(0, 10);
+                        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('Producción ${prod == hoy ? 'de hoy ' : 'del '}${_dma(prod)}${t == null ? '' : ' · turno ${'${t['nombre']}'.toLowerCase()}'}',
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                          Text('Entrega ${_dma(fecha)}${t?['entrega'] == null ? '' : ' en la ${'${t!['entrega']}'.toLowerCase()}'}',
+                              style: const TextStyle(fontSize: 12.5, color: TantaColors.textMuted)),
+                        ]);
+                      }),
                       const Text('El código de lote se asigna al cerrar los pedidos', style: TextStyle(fontSize: 11.5, color: TantaColors.textMuted)),
                       if (turnos.isNotEmpty) ...[
                         const SizedBox(height: 8),

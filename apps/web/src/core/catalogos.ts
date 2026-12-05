@@ -18,7 +18,7 @@ export interface ComprobanteVenta { codigo: string; nombre: string; requiereRuc:
 export interface ValorSimple { codigo: string; nombre: string; activo: boolean; orden: number }
 export interface Catalogos { tiposGasto: TipoGasto[]; mediosPago: MedioPago[]; tiposDocumento: TipoDocumento[]; tiposInsumo: TipoInsumo[]; unidades: Unidad[];
   presentacionesCompra: PresentacionCompra[]; presentacionesVenta: PresentacionVenta[]; bancos: Banco[]; comprobantesVenta: ComprobanteVenta[]; cuentasCaja: CuentaCaja[];
-  turnosProduccion: Array<ValorSimple & { entrega?: string | null }>; tiposReclamo: ValorSimple[] }
+  turnosProduccion: Array<ValorSimple & { entrega?: string | null; diaAnterior?: boolean }>; tiposReclamo: ValorSimple[] }
 
 const vacio: Catalogos = { tiposGasto: [], mediosPago: [], tiposDocumento: [], tiposInsumo: [], unidades: [], presentacionesCompra: [], presentacionesVenta: [], bancos: [], comprobantesVenta: [], cuentasCaja: [], turnosProduccion: [], tiposReclamo: [] };
 let cache: Promise<Catalogos> | null = null;

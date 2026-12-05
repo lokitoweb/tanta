@@ -146,3 +146,19 @@ test('caso 03: el vendedor ve la cuenta de cada medio y la lista de avisos trae 
   assert.ok(Array.isArray(r.b.franjas) && r.b.franjas.length > 0);
   assert.ok(r.b.clientes.every((c) => Array.isArray(c.pedidos) && typeof c.mio === 'boolean'));
 });
+
+test('un lote cerrado antes de la hora de inicio de su turno no cierra el turno (Informe del ing, 05/12/2026)', async () => {
+  const tv = 'QV' + sufijo.slice(0, 4);
+  const d = sql("SELECT (core.hoy_lima() + 500)::text");
+  sql(`INSERT INTO core.turno_produccion (codigo, nombre, entrega, dia_anterior, hora_inicio, hora_fin, orden) VALUES ('${tv}', 'Valida ${sufijo}', 'Valida ${sufijo}', false, '06:00', '15:00', 94)`);
+  try {
+    // Cerrado la víspera (antes de las 06:00 del día que produce): no cuenta.
+    sql(`INSERT INTO core.hoja_produccion (codigo, fecha, creado_por, turno, creado_en) SELECT 'QV-A-${sufijo}', '${d}'::date, id, '${tv}', ('${d}'::date - 1 + time '07:45') AT TIME ZONE 'America/Lima' FROM core.usuario LIMIT 1`);
+    assert.equal(sql(`SELECT core.entrega_libre('${d}'::date, '${tv}')::text`), d, 'la tarde de ese día sigue abierta');
+    // Cerrado a su hora (ese día, 06:30): sí cierra y el siguiente pedido pasa al día siguiente.
+    sql(`INSERT INTO core.hoja_produccion (codigo, fecha, creado_por, turno, creado_en) SELECT 'QV-B-${sufijo}', '${d}'::date, id, '${tv}', ('${d}'::date + time '06:30') AT TIME ZONE 'America/Lima' FROM core.usuario LIMIT 1`);
+    assert.equal(sql(`SELECT core.entrega_libre('${d}'::date, '${tv}')::text`), sql(`SELECT ('${d}'::date + 1)::text`));
+  } finally {
+    sql(`UPDATE core.turno_produccion SET activo = false WHERE codigo = '${tv}'`);
+  }
+});

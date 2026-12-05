@@ -83,7 +83,14 @@ export function fechaDelTurno(t: TurnoCat, ahora = momentoLima()) {
   return masDias(hoy, 1);
 }
 
-const hojaCierra = (hojas: Array<{ fecha: string; turno: string | null }>, fecha: string, turno: string) => hojas.some((h) => h.fecha === fecha && (h.turno === null || h.turno === turno));
+type HojaTurno = { fecha: string; turno: string | null; creada: string };
+/** ¿Ya se cerró ese turno para esa fecha? Un lote cerrado antes de la hora de inicio del turno no cuenta (igual que core.entrega_libre). */
+const hojaCierra = (hojas: HojaTurno[], fecha: string, t: TurnoCat) => {
+  const inicio = ventanaTurno(t, fecha).inicio;
+  return hojas.some((h) => h.fecha === fecha && (h.turno === null || h.turno === t.codigo) && (!inicio || h.creada >= inicio));
+};
+const leerHojas = (desde: string) => q<HojaTurno>(`SELECT fecha::text fecha, turno, to_char(creado_en AT TIME ZONE 'America/Lima', 'YYYY-MM-DD HH24:MI') creada
+  FROM core.hoja_produccion WHERE fecha >= $1::date`, [desde]);
 
 /**
  * Franjas que el cliente puede elegir, en orden cronológico (mañana antes que tarde). Una franja se cierra cuando Producción
@@ -93,14 +100,14 @@ const hojaCierra = (hojas: Array<{ fecha: string; turno: string | null }>, fecha
 export async function franjasEntrega(op: { todas?: boolean; minima?: string } = {}) {
   const ahora = momentoLima(), hoy = ahora.slice(0, 10);
   const ts = (await turnosActivos()).filter((t) => t.entrega);
-  const hojas = await q<{ fecha: string; turno: string | null }>('SELECT fecha::text fecha, turno FROM core.hoja_produccion WHERE fecha >= $1::date', [hoy]);
+  const hojas = await leerHojas(hoy);
   const libres: Array<{ codigo: string; nombre: string; entrega: string; fecha: string; inicio: string | null }> = [];
   for (let n = 0; n < 8; n++) {
     const fecha = masDias(hoy, n);
     if (op.minima && fecha < op.minima) continue;
     for (const t of ts) {
       const v = ventanaTurno(t, fecha);
-      if (hojaCierra(hojas, fecha, t.codigo) || (v.fin && ahora >= v.fin)) continue;
+      if (hojaCierra(hojas, fecha, t) || (v.fin && ahora >= v.fin)) continue;
       libres.push({ codigo: t.codigo, nombre: t.nombre, entrega: t.entrega!, fecha, inicio: v.inicio });
     }
   }
@@ -116,8 +123,8 @@ export async function turnoDeLaHoja(): Promise<{ turno: TurnoCat; fecha: string 
   const ahora = momentoLima();
   const ts = await turnosActivos();
   if (!ts.length) return null;
-  const hojas = await q<{ fecha: string; turno: string | null }>('SELECT fecha::text fecha, turno FROM core.hoja_produccion WHERE fecha >= $1::date', [masDias(ahora.slice(0, 10), -1)]);
-  const c = ts.map((t) => ({ turno: t, fecha: fechaDelTurno(t, ahora) })).map((x) => ({ ...x, inicio: ventanaTurno(x.turno, x.fecha).inicio ?? '9999', cerrado: hojaCierra(hojas, x.fecha, x.turno.codigo) }));
+  const hojas = await leerHojas(masDias(ahora.slice(0, 10), -1));
+  const c = ts.map((t) => ({ turno: t, fecha: fechaDelTurno(t, ahora) })).map((x) => ({ ...x, inicio: ventanaTurno(x.turno, x.fecha).inicio ?? '9999', cerrado: hojaCierra(hojas, x.fecha, x.turno) }));
   const abiertos = c.filter((x) => !x.cerrado).sort((a, b) => a.inicio.localeCompare(b.inicio));
   const x = abiertos[0] ?? c[0];
   return { turno: x.turno, fecha: x.fecha };

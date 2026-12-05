@@ -125,7 +125,14 @@ export function HojaProduccion() {
         )}
         <Tarjeta padding="none">
           <div className="card__head card__head--padded">
-            <TarjetaTitulo titulo={`Producción para el ${dma(hoja.fecha)}`} subtitulo="El código de lote se asigna al cerrar los pedidos" />
+            {/* Informe del ing (05/12/2026): se dice qué día se produce (hoy) y cuándo se entrega; la noche produce hoy lo de mañana. */}
+            {(() => {
+              const t = turnosProduccion.find((x) => x.codigo === (hoja.turno ?? turno));
+              const prod = t?.diaAnterior ? new Date(Date.parse(`${hoja.fecha}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : hoja.fecha;
+              const hoyIso = new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 10);
+              return <TarjetaTitulo titulo={`Producción ${prod === hoyIso ? 'de hoy ' : 'del '}${dma(prod)}${t ? ` · turno ${t.nombre.toLowerCase()}` : ''}`}
+                subtitulo={`Entrega ${dma(hoja.fecha)}${t?.entrega ? ` en la ${t.entrega.toLowerCase()}` : ''} · el código de lote se asigna al cerrar los pedidos`} />;
+            })()}
             <div className="fila-acciones">
               <input className="field__input" type="date" aria-label="Fecha de entrega" value={hoja.fecha} onChange={(e) => setFecha(e.target.value)} />
               <Boton icono="download" disabled={!hoja.filas.length} onClick={() => aExcel(archivoHoja(hoja.fecha), hoja.clientes, hoja.filas)}>Excel</Boton>
