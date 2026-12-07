@@ -53,7 +53,8 @@
 		# Los assets con hash se cachean para siempre; el index nunca.
 		@assets path /assets/*
 		header @assets Cache-Control "public, max-age=31536000, immutable"
-		@html path /index.html
+		# Caddy evalúa header antes que try_files: la ruta aún es /panel o /produccion/hoja, no /index.html.
+		@html not path /assets/*
 		header @html Cache-Control "no-cache"
 	}
 
