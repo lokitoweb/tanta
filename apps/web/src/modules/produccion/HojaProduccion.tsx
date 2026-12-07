@@ -13,7 +13,7 @@ const aNumero = (x: string): number | '' => (x === '' ? '' : Number(x));
 interface Cliente { id: string; nombre: string }
 interface Fila { productoId: string; producto: string; porCliente: Record<string, number>; pedido: number }
 interface InsumoHoja { insumoId: string; insumo: string; unidad: string; cantidad: number; stock: number; restante: number; minimo: number; costoUnitario?: number; costoTotal?: number; estado: 'NORMAL' | 'ALERTA' | 'FALTA' }
-interface Abierta { fecha: string; turno?: string | null; turnoSugerido?: string | null; disponible?: string | null; fechas: string[]; clientes: Cliente[]; filas: Fila[]; insumos: InsumoHoja[]; sinReceta: string[] }
+interface Abierta { fecha: string; turno?: string | null; turnoSugerido?: string | null; disponible?: string | null; atrasados?: Array<{ codigo: string; cliente?: string; fecha: string; entrega: string | null }>; fechas: string[]; clientes: Cliente[]; filas: Fila[]; insumos: InsumoHoja[]; sinReceta: string[] }
 interface Hoja { codigo: string; fecha: string; estado: 'EN_PRODUCCION' | 'CERRADA'; cerradaEn: string | null; productos: number; unidades: number; turno?: string | null; turnoNombre?: string | null }
 interface Resumen { op: string; productoId: string; producto: string; pedido: number; real: number | null; costo?: number | null; venta?: number | null; rentabilidad?: number | null; pctRentabilidad?: number | null }
 interface Detalle extends Omit<Hoja, 'productos' | 'unidades'> { tolerancia: number; clientes: Cliente[]; filas: Fila[]; resumen: Resumen[];
@@ -47,8 +47,10 @@ export function HojaProduccion() {
   const { puede, refrescarDatos } = useApp();
   const [vista, setVista] = useState<'hoja' | 'pendientes' | 'historial'>('hoja');
   // Informe QA/UX: pedidos confirmados que no entran a la hoja de hoy por su turno de entrega.
-  const [pendientes, setPendientes] = useState<Array<{ codigo: string; cliente?: string; fecha: string; turnoNombre: string | null; entrega: string | null; produce: string; items: Array<{ producto: string; cantidad: number }> }>>([]);
+  const [pendientes, setPendientes] = useState<Array<{ codigo: string; cliente?: string; fecha: string; turnoNombre: string | null; entrega: string | null; produce: string; atrasado?: boolean; items: Array<{ producto: string; cantidad: number }> }>>([]);
   const [fecha, setFecha] = useState<string | undefined>();
+  // Pedidos que no se pudieron producir en su turno: entran a la hoja actual salvo que se desmarquen.
+  const [conAtrasados, setConAtrasados] = useState(true);
   const [hoja, setHoja] = useState<Abierta | null>(null);
   const [hojas, setHojas] = useState<Hoja[]>([]);
   const [det, setDet] = useState<Detalle | null>(null);
@@ -70,12 +72,12 @@ export function HojaProduccion() {
   const archivoHoja = (f: string) => `hoja-produccion-${f}${turnoNombre ? `-turno-${turno.toLowerCase()}` : ''}`;
 
   const cargar = () => Promise.all([
-    api<Abierta>(`/produccion/hoja?${[fecha && `fecha=${fecha}`, turno && `turno=${turno}`].filter(Boolean).join('&')}`).then(setHoja),
+    api<Abierta>(`/produccion/hoja?${[fecha && `fecha=${fecha}`, turno && `turno=${turno}`, !conAtrasados && 'atrasados=0'].filter(Boolean).join('&')}`).then(setHoja),
     api<typeof pendientes>('/produccion/pendientes').then(setPendientes),
     api<Hoja[]>(`/produccion/hojas${filtroTurno ? `?turno=${filtroTurno}` : ''}`).then(setHojas),
   ]).then(() => setCargaError(null)).catch((e) => setCargaError(e.message));
   // Los pedidos entran mientras el maestro mira la hoja.
-  useEffect(() => { void cargar(); const t = setInterval(() => void cargar(), 20_000); return () => clearInterval(t); }, [fecha, filtroTurno, turno]);
+  useEffect(() => { void cargar(); const t = setInterval(() => void cargar(), 20_000); return () => clearInterval(t); }, [fecha, filtroTurno, turno, conAtrasados]);
 
   const abrir = async (codigo: string) => {
     const d = await api<Detalle>(`/produccion/hojas/${encodeURIComponent(codigo)}`);
@@ -89,8 +91,8 @@ export function HojaProduccion() {
     finally { setOcupado(false); }
   };
   const cerrarPedidos = () => accion(async () => {
-    const r = await api<{ codigo: string }>('/produccion/hoja/cerrar-pedidos', { method: 'POST', body: { fecha: hoja!.fecha, ...(turno ? { turno } : {}) } });
-    setTurno(''); setFecha('');
+    const r = await api<{ codigo: string }>('/produccion/hoja/cerrar-pedidos', { method: 'POST', body: { fecha: hoja!.fecha, ...(turno ? { turno } : {}), atrasados: conAtrasados } });
+    setTurno(''); setFecha(''); setConAtrasados(true);
     return `${r.codigo}${turno ? ` (turno ${turnosProduccion.find((t) => t.codigo === turno)?.nombre.toLowerCase() ?? turno})` : ''}: pedidos en producción. Al terminar, indica la producción real.`;
   });
   const cerrarProduccion = () => accion(async () => {
@@ -142,6 +144,12 @@ export function HojaProduccion() {
               {puede('produccion.planificar') && <Boton variant="primary" disabled={ocupado || !hoja.filas.length || hoja.sinReceta.length > 0 || !!hoja.disponible} title={hoja.disponible ?? undefined} onClick={() => void cerrarPedidos()}>Cerrar pedidos</Boton>}
             </div>
           </div>
+          {(hoja.atrasados?.length ?? 0) > 0 && (
+            <div className="aviso aviso--warn" style={{ margin: '0 16px 12px' }}><span className="aviso__icono">!</span><div>
+              <label><input type="checkbox" checked={conAtrasados} disabled={ocupado} onChange={(e) => setConAtrasados(e.target.checked)} /> <b>Incluir pedidos atrasados ({hoja.atrasados!.length})</b></label>
+              <p>No se produjeron en su turno: {hoja.atrasados!.map((a) => `${a.codigo}${a.cliente ? ` ${a.cliente}` : ''} (${dma(a.fecha)}${a.entrega ? ` ${a.entrega.toLowerCase()}` : ''})`).join(', ')}. Al cerrar, pasan a la entrega de esta hoja.</p>
+            </div></div>
+          )}
           {hoja.filas.length ? <Matriz id="hoja-abierta" titulo={`Hoja de producción · entrega ${dma(hoja.fecha)}${turnoNombre ? ` · turno ${turnoNombre}` : ''}`} clientes={hoja.clientes} filas={hoja.filas} /> : <Vacio titulo="Sin pedidos confirmados para esta fecha" icono="clipboard" />}
         </Tarjeta>
         {hoja.disponible && <div className="aviso aviso--warn" role="status"><span className="aviso__icono">!</span><div><p>{hoja.disponible}</p></div></div>}
@@ -163,11 +171,11 @@ export function HojaProduccion() {
 
       {vista === 'pendientes' && !cargaError && (
         <Tarjeta padding="none">
-          <div className="card__head card__head--padded"><TarjetaTitulo titulo="Pedidos pendientes" subtitulo="Confirmados que no entran a la hoja de hoy por su turno de entrega; se producen el día indicado" /></div>
-          {pendientes.length === 0 ? <Vacio titulo="No hay pedidos para otros turnos" icono="clipboard" /> : (
+          <div className="card__head card__head--padded"><TarjetaTitulo titulo="Pedidos pendientes" subtitulo="Confirmados que aún no están en un lote. Los atrasados no se produjeron en su turno y entran en la hoja actual" /></div>
+          {pendientes.length === 0 ? <Vacio titulo="No hay pedidos pendientes" icono="clipboard" /> : (
             <div className="table-wrap"><table className="table">
               <thead><tr><th>Se produce</th><th>Turno</th><th>Pedido</th>{pendientes.some((p) => p.cliente) && <th>Cliente</th>}<th>Entrega</th><th>Productos</th></tr></thead>
-              <tbody>{pendientes.map((p) => <tr key={p.codigo}><td>{dma(p.produce)}</td><td>{p.turnoNombre ?? '—'}</td><td><strong>{p.codigo}</strong></td>{pendientes.some((x) => x.cliente) && <td>{p.cliente}</td>}
+              <tbody>{pendientes.map((p) => <tr key={p.codigo}><td>{dma(p.produce)}{p.atrasado && <> <Insignia tono="danger" punto>Atrasado</Insignia></>}</td><td>{p.turnoNombre ?? '—'}</td><td><strong>{p.codigo}</strong></td>{pendientes.some((x) => x.cliente) && <td>{p.cliente}</td>}
                 <td>{dma(p.fecha)}{p.entrega ? ` · ${p.entrega.toLowerCase()}` : ''}</td><td className="t-muted">{p.items.map((i) => `${num(i.cantidad)} ${i.producto}`).join(', ')}</td></tr>)}</tbody>
             </table></div>
           )}

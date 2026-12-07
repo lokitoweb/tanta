@@ -100,6 +100,8 @@ class _HojaProduccionState extends State<HojaProduccion> {
   // Turno elegido en la hoja (Maestros → Catálogos → Turnos de producción): sale en el PDF y se propone al cerrar pedidos.
   String? _turno;
   bool _ocupado = false;
+  // Pedidos que no se pudieron producir en su turno: entran a la hoja actual salvo que se desmarquen.
+  bool _conAtrasados = true;
   Timer? _reloj;
 
   @override
@@ -128,7 +130,8 @@ class _HojaProduccionState extends State<HojaProduccion> {
       late List<dynamic> l;
       for (var intento = 1; ; intento++) {
         try {
-          h = await Api.instancia.hojaProduccion(_fecha, turno: _turnoActual(turnosProduccion()));
+          // Sin turno elegido lo propone el servidor (el que toca ahora).
+          h = await Api.instancia.hojaProduccion(_fecha, turno: _turno, atrasados: _conAtrasados);
           l = await Api.instancia.hojasProduccion();
           break;
         } on SinConexion {
@@ -186,8 +189,10 @@ class _HojaProduccionState extends State<HojaProduccion> {
     final aviso = ScaffoldMessenger.of(context);
     setState(() => _ocupado = true);
     try {
-      final r = await Api.instancia.cerrarPedidosHoja('${h['fecha']}', turno: turno);
+      final r = await Api.instancia.cerrarPedidosHoja('${h['fecha']}', turno: turno, atrasados: _conAtrasados);
       _turno = null;
+      _fecha = null;
+      _conAtrasados = true;
       await _cargar();
       aviso.showSnackBar(SnackBar(content: Text('${r['codigo']}: pedidos en producción'), backgroundColor: TantaColors.stateOk));
     } on ApiException catch (e) {
@@ -216,6 +221,7 @@ class _HojaProduccionState extends State<HojaProduccion> {
     final fechas = (h?['fechas'] as List? ?? const []).cast<String>();
     final enCurso = _hojas.where((x) => x['estado'] == 'EN_PRODUCCION').toList();
     final fecha = '${h?['fecha'] ?? ''}';
+    final atrasados = (h?['atrasados'] as List? ?? const []).cast<Map<String, dynamic>>();
     return Scaffold(
       appBar: AppBar(title: const Text('Hoja de producción'), actions: [
         IconButton(tooltip: 'Exportar a Excel', icon: const Icon(Icons.grid_on_outlined), onPressed: filas.isEmpty ? null : () => compartirHoja(archivo, clientes, filas)),
@@ -269,6 +275,13 @@ class _HojaProduccionState extends State<HojaProduccion> {
                           for (final f in fechas) ChoiceChip(label: Text(_dma(f)), selected: f == fecha, onSelected: (_) { _fecha = f; _cargar(); }),
                         ]),
                       ],
+                      if (atrasados.isNotEmpty) CheckboxListTile(
+                        contentPadding: EdgeInsets.zero, dense: true, controlAffinity: ListTileControlAffinity.leading,
+                        value: _conAtrasados,
+                        onChanged: _ocupado ? null : (v) { setState(() => _conAtrasados = v ?? true); _cargar(); },
+                        title: Text('Incluir pedidos atrasados (${atrasados.length})', style: const TextStyle(fontWeight: FontWeight.w700, color: TantaColors.stateDanger)),
+                        subtitle: Text('No se produjeron en su turno: ${atrasados.map((a) => '${a['codigo']}${a['cliente'] == null ? '' : ' ${a['cliente']}'} (${_dma('${a['fecha']}')})').join(', ')}. Al cerrar, pasan a la entrega de esta hoja.'),
+                      ),
                       const SizedBox(height: 8),
                       if (filas.isEmpty) const VacioMensaje('Sin pedidos confirmados para esta fecha', icono: Icons.assignment_outlined)
                       else _Matriz(clientes: clientes, filas: filas),
@@ -557,7 +570,7 @@ class _PedidosPendientesProduccionState extends State<PedidosPendientesProduccio
     final l = _lista ?? const <Map<String, dynamic>>[];
     final grupos = <String, List<Map<String, dynamic>>>{};
     for (final p in l) {
-      grupos.putIfAbsent('Se produce el ${_dma('${p['produce']}')}${p['turnoNombre'] == null ? '' : ' · turno ${'${p['turnoNombre']}'.toLowerCase()}'}', () => []).add(p);
+      grupos.putIfAbsent(p['atrasado'] == true ? 'Atrasados · entran en la hoja actual' : 'Se produce el ${_dma('${p['produce']}')}${p['turnoNombre'] == null ? '' : ' · turno ${'${p['turnoNombre']}'.toLowerCase()}'}', () => []).add(p);
     }
     return Scaffold(
       appBar: AppBar(title: const Text('Pedidos pendientes')),
@@ -568,12 +581,12 @@ class _PedidosPendientesProduccionState extends State<PedidosPendientesProduccio
               : RefreshIndicator(
                   onRefresh: _cargar,
                   child: l.isEmpty
-                      ? ListView(children: const [VacioMensaje('No hay pedidos para otros turnos', icono: Icons.event_available_outlined)])
+                      ? ListView(children: const [VacioMensaje('No hay pedidos pendientes', icono: Icons.event_available_outlined)])
                       : ListView(padding: const EdgeInsets.all(16), children: [
-                          const Text('Pedidos confirmados que no entran a la hoja de hoy por su turno de entrega.', style: TextStyle(fontSize: 12.5, color: TantaColors.textMuted)),
+                          const Text('Pedidos confirmados que aún no están en un lote.', style: TextStyle(fontSize: 12.5, color: TantaColors.textMuted)),
                           for (final g in grupos.entries) ...[
                             const SizedBox(height: 14),
-                            Text(g.key, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                            Text(g.key, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: g.key.startsWith('Atrasados') ? TantaColors.stateDanger : null)),
                             for (final p in g.value)
                               ListTile(
                                 contentPadding: EdgeInsets.zero, dense: true,

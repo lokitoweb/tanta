@@ -635,13 +635,13 @@ class Api {
 
   // Hoja de producción
   /// Con turno: solo los pedidos de ese turno (y los sin turno).
-  Future<Map<String, dynamic>> hojaProduccion(String? fecha, {String? turno}) async =>
-      await _get('/produccion/hoja?${[if (fecha != null) 'fecha=$fecha', if (turno != null) 'turno=$turno'].join('&')}') as Map<String, dynamic>;
+  Future<Map<String, dynamic>> hojaProduccion(String? fecha, {String? turno, bool atrasados = true}) async =>
+      await _get('/produccion/hoja?${[if (fecha != null) 'fecha=$fecha', if (turno != null) 'turno=$turno', if (!atrasados) 'atrasados=0'].join('&')}') as Map<String, dynamic>;
   Future<List<dynamic>> hojasProduccion() async => await _get('/produccion/hojas') as List<dynamic>;
   Future<Map<String, dynamic>> detalleHoja(String codigo) async => await _get('/produccion/hojas/${Uri.encodeComponent(codigo)}') as Map<String, dynamic>;
   /// [turno]: del catálogo Turnos de producción (obligatorio mientras haya alguno activo).
-  Future<Map<String, dynamic>> cerrarPedidosHoja(String fecha, {String? turno}) async =>
-      await _post('/produccion/hoja/cerrar-pedidos', {'fecha': fecha, if (turno != null) 'turno': turno}) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> cerrarPedidosHoja(String fecha, {String? turno, bool atrasados = true}) async =>
+      await _post('/produccion/hoja/cerrar-pedidos', {'fecha': fecha, if (turno != null) 'turno': turno, 'atrasados': atrasados}) as Map<String, dynamic>;
 
   // Venta de stock: pan ya producido, precio por producto; rebajarlo pide la aprobación del Gerente.
   /// Con cliente, cada precio es el de su lista de precios (o el del catálogo si la lista no lo tiene).

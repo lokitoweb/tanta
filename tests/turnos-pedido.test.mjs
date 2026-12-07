@@ -162,3 +162,33 @@ test('un lote cerrado antes de la hora de inicio de su turno no cierra el turno 
     sql(`UPDATE core.turno_produccion SET activo = false WHERE codigo = '${tv}'`);
   }
 });
+
+test('un pedido que no se produjo en su turno entra en la hoja actual, salvo que se desmarque', async () => {
+  const ta = 'QA' + sufijo.slice(0, 4);
+  // Otros confirmados de la base de pruebas se apartan un momento: aquí solo cuenta el pedido de la prueba.
+  const otros = sql("SELECT coalesce(string_agg(quote_literal(id), ','), '') FROM core.pedido WHERE estado = 'CONFIRMADO' AND hoja_id IS NULL AND fecha_entrega <= core.hoy_lima()");
+  if (otros) sql(`UPDATE core.pedido SET fecha_entrega = fecha_entrega + 2000 WHERE id IN (${otros})`);
+  sql(`INSERT INTO core.turno_produccion (codigo, nombre, entrega, dia_anterior, hora_inicio, hora_fin, orden) VALUES ('${ta}', 'Atraso ${sufijo}', 'Atraso ${sufijo}', false, '00:00', '23:59', 93)`);
+  let lote;
+  try {
+    const p = await pedir(ta);
+    assert.equal(p.s, 201, JSON.stringify(p.b));
+    sql(`UPDATE core.pedido SET fecha_entrega = core.hoy_lima() - 2 WHERE codigo = '${p.b.codigo}'`);
+    assert.equal((await api(maestro, 'GET', '/produccion/pendientes')).b.find((x) => x.codigo === p.b.codigo)?.atrasado, true);
+    const con = (await api(maestro, 'GET', `/produccion/hoja?turno=${ta}`)).b;
+    assert.ok(con.atrasados.some((x) => x.codigo === p.b.codigo), JSON.stringify(con.atrasados));
+    assert.equal(con.filas.find((x) => x.productoId === productoId)?.pedido, 3, 'se suma a la hoja actual');
+    assert.equal((await api(maestro, 'GET', `/produccion/hoja?turno=${ta}&atrasados=0`)).b.filas.length, 0, 'desmarcado no se suma');
+    assert.equal((await api(maestro, 'GET', `/produccion/hoja?turno=${ta}&fecha=${dias(30)}`)).b.atrasados.length, 0, 'no se suma a otras fechas');
+    assert.equal((await api(maestro, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha: hoy(), turno: ta, atrasados: false })).s, 409, 'desmarcado no hay nada que cerrar');
+    const c = await api(maestro, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha: hoy(), turno: ta });
+    assert.equal(c.s, 201, JSON.stringify(c.b));
+    lote = c.b.codigo;
+    assert.deepEqual(c.b.atrasados, [p.b.codigo]);
+    assert.equal(sql(`SELECT estado || ' ' || fecha_entrega || ' ' || turno FROM core.pedido WHERE codigo = '${p.b.codigo}'`), `EN_PRODUCCION ${hoy()} ${ta}`);
+  } finally {
+    if (otros) sql(`UPDATE core.pedido SET fecha_entrega = fecha_entrega - 2000 WHERE id IN (${otros})`);
+    if (lote) sql(`UPDATE core.hoja_produccion SET fecha = fecha + 2000 WHERE codigo = '${lote}'`);
+    sql(`UPDATE core.turno_produccion SET activo = false WHERE codigo = '${ta}'`);
+  }
+});

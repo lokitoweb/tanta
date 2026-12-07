@@ -92,9 +92,11 @@ async function detalleHoja(codigo: string, ver: ReturnType<typeof vista>) {
   };
 }
 
-const Fecha = z.object({ fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), turno: z.string().trim().toUpperCase().max(20).optional() });
+const Fecha = z.object({ fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), turno: z.string().trim().toUpperCase().max(20).optional(), atrasados: z.enum(['0', '1']).optional() });
 /** Pedidos del turno: los de ese turno y los que no tienen turno (anteriores o sin franja), que entran a la primera hoja de su fecha. */
 const DEL_TURNO = (n: number) => `($${n}::text IS NULL OR p.turno IS NULL OR p.turno = $${n})`;
+/** Lo que entra a la hoja: los pedidos de su fecha ($1) y turno ($2) y, con $3, los atrasados (no se pudieron producir en su turno). */
+const EN_HOJA = `p.estado = 'CONFIRMADO' AND ((p.fecha_entrega = $1::date AND ${DEL_TURNO(2)}) OR ($3::boolean AND p.hoja_id IS NULL AND core.pedido_atrasado(p.fecha_entrega, p.turno)))`;
 const fallo = (status: number, mensaje: string) => Object.assign(new Error(mensaje), { status });
 
 export async function rutasHojas(app: FastifyInstance) {
@@ -111,11 +113,18 @@ export async function rutasHojas(app: FastifyInstance) {
       WHERE p.estado = 'CONFIRMADO' AND d.promocion_id IS NULL AND ${DEL_TURNO(1)} ORDER BY 1 LIMIT 30`, [turno])).map((f) => f.fecha);
     const fecha = p.data.fecha ?? (cat?.hora_fin ? fechaDelTurno(cat) : fechas[0] ?? await fechaEntregaSugerida());
     const ver = vista(req.usuario!.permisos);
-    const { clientes, filas } = await matriz(`p.estado = 'CONFIRMADO' AND p.fecha_entrega = $1::date AND ${DEL_TURNO(2)}`, [fecha, turno], ver.clientes);
+    // Los atrasados solo se suman a la hoja que toca producir ahora, no al mirar otras fechas.
+    const actual = !!cat && fecha === fechaDelTurno(cat);
+    const atrasados = !actual ? [] : await q<{ codigo: string; cliente: string; fecha: string; entrega: string | null }>(`SELECT p.codigo, p.cliente, p.fecha_entrega::text fecha, t.entrega
+      FROM core.pedido p LEFT JOIN core.turno_produccion t ON t.codigo = p.turno
+      WHERE p.estado = 'CONFIRMADO' AND p.hoja_id IS NULL AND core.pedido_atrasado(p.fecha_entrega, p.turno)
+        AND EXISTS (SELECT 1 FROM core.pedido_detalle d WHERE d.pedido_id = p.id AND d.promocion_id IS NULL) ORDER BY p.fecha_entrega, p.creado_en`);
+    const { clientes, filas } = await matriz(EN_HOJA, [fecha, turno, actual && p.data.atrasados !== '0'], ver.clientes);
     // Sin receta se avisa a todos; el kárdex (consumos y totales) solo a quien ve el inventario.
     const { insumos, sinReceta } = await insumosDe(filas, ver.costos);
     // Si aún no es hora de iniciar ese turno (o la fecha no es la que produce), el mensaje se muestra y «Cerrar pedidos» se desactiva.
-    return { fecha, turno, turnoSugerido: sugerido?.turno.codigo ?? null, disponible: cat ? puedeIniciarTurno(cat, fecha) : null, fechas, clientes, filas, insumos: ver.insumos ? insumos : [], sinReceta };
+    return { fecha, turno, turnoSugerido: sugerido?.turno.codigo ?? null, disponible: cat ? puedeIniciarTurno(cat, fecha) : null,
+      atrasados: atrasados.map(({ cliente, ...a }) => ({ ...a, ...(ver.clientes ? { cliente } : {}) })), fechas, clientes, filas, insumos: ver.insumos ? insumos : [], sinReceta };
   });
 
   // Informe QA #02, caso 05: todos los pedidos confirmados que aún no están en un lote (el corte de un turno no oculta los de otros),
@@ -124,13 +133,13 @@ export async function rutasHojas(app: FastifyInstance) {
     if (!exigir(req, reply, 'produccion.ver')) return;
     const ver = vista(req.usuario!.permisos);
     const filas = await q<Record<string, string>>(`
-      SELECT p.codigo, p.cliente, p.fecha_entrega::text fecha, p.turno, t.nombre turno_nombre, t.entrega,
+      SELECT p.codigo, p.cliente, p.fecha_entrega::text fecha, p.turno, t.nombre turno_nombre, t.entrega, core.pedido_atrasado(p.fecha_entrega, p.turno) atrasado,
              (p.fecha_entrega - CASE WHEN coalesce(t.dia_anterior, true) THEN 1 ELSE 0 END)::text produce,
              json_agg(json_build_object('producto', d.producto, 'cantidad', d.cantidad) ORDER BY d.producto) items
       FROM core.pedido p JOIN core.pedido_detalle d ON d.pedido_id = p.id AND d.promocion_id IS NULL LEFT JOIN core.turno_produccion t ON t.codigo = p.turno
       WHERE p.estado = 'CONFIRMADO' AND p.hoja_id IS NULL
-      GROUP BY p.id, t.codigo ORDER BY 7, p.turno NULLS LAST, p.creado_en LIMIT 300`);
-    return filas.map((f) => ({ codigo: f.codigo, ...(ver.clientes ? { cliente: f.cliente } : {}), fecha: f.fecha, turno: f.turno, turnoNombre: f.turno_nombre, entrega: f.entrega, produce: f.produce,
+      GROUP BY p.id, t.codigo ORDER BY 8, p.turno NULLS LAST, p.creado_en LIMIT 300`);
+    return filas.map((f) => ({ codigo: f.codigo, ...(ver.clientes ? { cliente: f.cliente } : {}), fecha: f.fecha, turno: f.turno, turnoNombre: f.turno_nombre, entrega: f.entrega, produce: f.produce, atrasado: Boolean(f.atrasado),
       items: (f.items as unknown as Array<{ producto: string; cantidad: string }>).map((i) => ({ producto: i.producto, cantidad: num(i.cantidad) })) }));
   });
 
@@ -156,10 +165,12 @@ export async function rutasHojas(app: FastifyInstance) {
   // Cerrar pedidos: pasan a producción, nace el lote y una OP por producto (sin requisición: se descarga al cerrar).
   app.post('/produccion/hoja/cerrar-pedidos', { preHandler: autenticar }, async (req, reply) => {
     if (!exigir(req, reply, 'produccion.planificar')) return;
-    const p = z.object({ fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Elige la fecha de entrega.'), turno: z.string().trim().toUpperCase().max(20).optional() }).safeParse(req.body);
+    const p = z.object({ fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Elige la fecha de entrega.'), turno: z.string().trim().toUpperCase().max(20).optional(),
+      // Pedidos que no se pudieron producir en su turno: entran a este lote salvo que el maestro los desmarque.
+      atrasados: z.boolean().default(true) }).safeParse(req.body);
     if (!p.success) return reply.code(422).send(error(422, 'DATOS_INVALIDOS', p.error.issues[0]?.message ?? 'Fecha inválida.'));
     try {
-      const codigo = await tx(async (c) => {
+      const { codigo, movidos } = await tx(async (c) => {
         // Turno del catálogo (Maestros → Catálogos → Turnos de producción): obligatorio mientras haya alguno activo.
         const turnos = (await c.query<{ codigo: string }>('SELECT codigo FROM core.turno_produccion WHERE activo')).rows.map((x) => x.codigo);
         if (turnos.length && !p.data.turno) throw fallo(422, 'Elige el turno de esta producción.');
@@ -167,9 +178,11 @@ export async function rutasHojas(app: FastifyInstance) {
         const cat = p.data.turno ? (await turnosActivos()).find((t) => t.codigo === p.data.turno) : undefined;
         const bloqueo = cat ? puedeIniciarTurno(cat, p.data.fecha) : null;
         if (bloqueo) throw fallo(409, bloqueo);
-        // Solo los pedidos de este turno (y los sin turno): los de otro turno esperan su propia hoja.
-        const pedidos = (await c.query<{ id: string }>(`SELECT p.id FROM core.pedido p WHERE p.estado = 'CONFIRMADO' AND p.fecha_entrega = $1::date AND ${DEL_TURNO(2)}
-          AND EXISTS (SELECT 1 FROM core.pedido_detalle d WHERE d.pedido_id = p.id AND d.promocion_id IS NULL) ORDER BY p.id FOR UPDATE`, [p.data.fecha, p.data.turno ?? null])).rows.map((x) => x.id);
+        // Los pedidos de este turno (y los sin turno) y los atrasados; los de otro turno que aún está a tiempo esperan su hoja.
+        const conAtrasados = p.data.atrasados && !!cat && p.data.fecha === fechaDelTurno(cat);
+        const elegidos = (await c.query<{ id: string; codigo: string; atrasado: boolean }>(`SELECT p.id, p.codigo, NOT (p.fecha_entrega = $1::date AND ${DEL_TURNO(2)}) atrasado FROM core.pedido p WHERE ${EN_HOJA}
+          AND EXISTS (SELECT 1 FROM core.pedido_detalle d WHERE d.pedido_id = p.id AND d.promocion_id IS NULL) ORDER BY p.id FOR UPDATE`, [p.data.fecha, p.data.turno ?? null, conAtrasados])).rows;
+        const pedidos = elegidos.map((x) => x.id), atrasados = elegidos.filter((x) => x.atrasado);
         if (!pedidos.length) throw fallo(409, p.data.turno ? 'No hay pedidos confirmados de ese turno para esa fecha.' : 'No hay pedidos confirmados para esa fecha.');
         const lineas = (await c.query<{ producto_id: string; cantidad: string }>(`SELECT producto_id, sum(cantidad) cantidad FROM core.pedido_detalle
           WHERE pedido_id = ANY($1::uuid[]) AND promocion_id IS NULL GROUP BY producto_id ORDER BY producto_id`, [pedidos])).rows;
@@ -190,10 +203,12 @@ export async function rutasHojas(app: FastifyInstance) {
           await congelarReceta(c, opId, rec.id);
         }
         await c.query(`UPDATE core.pedido SET estado = 'EN_PRODUCCION', hoja_id = $2 WHERE id = ANY($1::uuid[])`, [pedidos, hojaId]);
-        return cod;
+        // El atrasado toma la entrega de esta hoja: Despacho y el cliente ven la fecha correcta.
+        if (atrasados.length) await c.query('UPDATE core.pedido SET fecha_entrega = $2::date, turno = $3 WHERE id = ANY($1::uuid[])', [atrasados.map((x) => x.id), p.data.fecha, p.data.turno ?? null]);
+        return { codigo: cod, movidos: atrasados.map((x) => x.codigo) };
       });
-      await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: 'HOJA_PEDIDOS_CERRADOS', entidad: 'hoja_produccion', entidadId: codigo, detalle: p.data, ip: req.ip });
-      return reply.code(201).send({ codigo, estado: 'EN_PRODUCCION' });
+      await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: 'HOJA_PEDIDOS_CERRADOS', entidad: 'hoja_produccion', entidadId: codigo, detalle: { ...p.data, pedidosAtrasados: movidos }, ip: req.ip });
+      return reply.code(201).send({ codigo, estado: 'EN_PRODUCCION', atrasados: movidos });
     } catch (e) {
       const err = e as Error & { status?: number };
       if (!err.status) throw e;
