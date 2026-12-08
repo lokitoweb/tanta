@@ -275,21 +275,27 @@ export async function liberarPromos(c: Cliente, pedidoId: string) {
 /**
  * RN-29 / APT-04: un pedido listo aparta su pan (lo de promoción ya está apartado, salvo `todas`: al volver de un despacho
  * anulado, que liberó todo). Solo cuenta el pan que se puede vender (sin lo vencido). Sin stock: error, o false si no es estricto.
+ * `lote`: lo recién producido para los pedidos de una hoja. Es suyo aunque el stock libre salga menor (el pan vencido que además
+ * está apartado para otro pedido se resta dos veces en core.stock_libre); se descuenta a medida que se reparte.
  */
-export async function reservarListo(c: Cliente, pedidoId: string, estricto = false, todas = false): Promise<boolean> {
+export async function reservarListo(c: Cliente, pedidoId: string, estricto = false, todas = false, lote?: Map<string, number>): Promise<boolean> {
   const lineas = (await c.query<{ producto_id: string; producto: string; cantidad: string }>(
     `SELECT producto_id, producto, sum(cantidad) cantidad FROM core.pedido_detalle WHERE pedido_id = $1 AND ($2 OR promocion_id IS NULL)
      GROUP BY producto_id, producto ORDER BY producto_id`, [pedidoId, todas])).rows;
   for (const l of lineas) {
     await c.query('SELECT 1 FROM core.producto WHERE id = $1 FOR UPDATE', [l.producto_id]);
-    const disponible = num((await c.query<{ n: string }>('SELECT core.stock_libre($1) n', [l.producto_id])).rows[0].n);
+    const s = (await c.query<{ libre: string; sin_apartar: string }>('SELECT core.stock_libre(id) libre, stock - reservado sin_apartar FROM core.producto WHERE id = $1', [l.producto_id])).rows[0];
+    const disponible = Math.max(num(s.libre), Math.min(lote?.get(l.producto_id) ?? 0, num(s.sin_apartar)));
     if (disponible + 1e-6 < num(l.cantidad)) {
       if (!estricto) return false;
       throw Object.assign(new Error(`No alcanza el pan de ${l.producto} para completar este pedido desde el almacén: hay ${Math.floor(disponible)} libres y el pedido lleva ${num(l.cantidad).toFixed(0)}. `
         + 'Un pedido de producción pasa a Listo solo al grabar la producción en la Hoja de producción.'), { status: 409 });
     }
   }
-  for (const l of lineas) await c.query('UPDATE core.producto SET reservado = reservado + $2 WHERE id = $1', [l.producto_id, l.cantidad]);
+  for (const l of lineas) {
+    await c.query('UPDATE core.producto SET reservado = reservado + $2 WHERE id = $1', [l.producto_id, l.cantidad]);
+    lote?.set(l.producto_id, Math.max(0, (lote.get(l.producto_id) ?? 0) - num(l.cantidad)));
+  }
   return true;
 }
 

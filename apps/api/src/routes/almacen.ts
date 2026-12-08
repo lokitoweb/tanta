@@ -362,13 +362,13 @@ export async function rutasLotesProducto(app: FastifyInstance) {
     if (!p.success) return reply.code(422).send(error(422, 'DATOS_INVALIDOS', 'Elige los productos a retirar.'));
     return responder(reply, 'RETIRO_INVALIDO', async () => {
       const retirados = await tx(async (c) => {
-        const prods = (await c.query<{ id: string; nombre: string; stock: string; costo_unitario: string; vencido: string }>(`
-          SELECT p.id, p.nombre, p.stock, p.costo_unitario, core.producto_vencido(p.id) vencido FROM core.producto p
+        const prods = (await c.query<{ id: string; nombre: string; stock: string; reservado: string; costo_unitario: string; vencido: string }>(`
+          SELECT p.id, p.nombre, p.stock, p.reservado, p.costo_unitario, core.producto_vencido(p.id) vencido FROM core.producto p
           WHERE ($1::uuid[] IS NULL OR p.id = ANY($1)) AND core.producto_vencido(p.id) > 0 ORDER BY p.id FOR UPDATE`, [p.data.productoIds ?? null])).rows;
         const hechos: Array<{ producto: string; cantidad: number }> = [];
         for (const x of prods) {
-          // No se retira más de lo que figura en stock (lotes y stock siempre cuadran; esto es solo un seguro).
-          const cant = Math.min(num(x.vencido), num(x.stock));
+          // El pan apartado para un pedido listo no se retira: se despacha o se cancela el pedido.
+          const cant = Math.min(num(x.vencido), num(x.stock) - num(x.reservado));
           if (cant <= 0) continue;
           const saldo = num(x.stock) - cant, costo = num(x.costo_unitario);
           await c.query(`INSERT INTO core.movimiento_inventario
@@ -378,6 +378,7 @@ export async function rutasLotesProducto(app: FastifyInstance) {
           await c.query('UPDATE core.producto SET stock = $2 WHERE id = $1', [x.id, saldo.toFixed(6)]);
           hechos.push({ producto: x.nombre, cantidad: Number(cant.toFixed(3)) });
         }
+        if (prods.length && !hechos.length) throw fallo(409, 'El pan vencido está apartado para pedidos listos: despáchalos o cancélalos para retirarlo.');
         return hechos;
       });
       if (!retirados.length) throw fallo(409, 'No hay pan vencido por retirar.');

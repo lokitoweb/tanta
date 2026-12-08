@@ -47,7 +47,7 @@ export function HojaProduccion() {
   const { puede, refrescarDatos } = useApp();
   const [vista, setVista] = useState<'hoja' | 'pendientes' | 'historial'>('hoja');
   // Informe QA/UX: pedidos confirmados que no entran a la hoja de hoy por su turno de entrega.
-  const [pendientes, setPendientes] = useState<Array<{ codigo: string; cliente?: string; fecha: string; turnoNombre: string | null; entrega: string | null; produce: string; atrasado?: boolean; items: Array<{ producto: string; cantidad: number }> }>>([]);
+  const [pendientes, setPendientes] = useState<Array<{ codigo: string; cliente?: string; fecha: string; turnoNombre: string | null; entrega: string | null; produce: string; atrasado?: boolean; faltoLote?: string | null; items: Array<{ producto: string; cantidad: number }> }>>([]);
   const [fecha, setFecha] = useState<string | undefined>();
   // Pedidos que no se pudieron producir en su turno: entran a la hoja actual salvo que se desmarquen.
   const [conAtrasados, setConAtrasados] = useState(true);
@@ -101,7 +101,7 @@ export function HojaProduccion() {
     const c = det!.codigo;
     await abrir(c);
     setTurno(''); setFecha('');
-    return `${c} grabada: los panes entraron al almacén y se descargaron los insumos · ${r.listos} pedido(s) listo(s) para despacho${r.sinStock.length ? ` · sin stock: ${r.sinStock.join(', ')}` : ''}.`;
+    return `${c} grabada: los panes entraron al almacén y se descargaron los insumos · ${r.listos} pedido(s) listo(s) para despacho${r.sinStock.length ? ` · no alcanzó para ${r.sinStock.join(', ')}: vuelve a Pedidos pendientes y entra en la siguiente hoja` : ''}.`;
   });
 
   const enCurso = hojas.filter((h) => h.estado === 'EN_PRODUCCION');
@@ -175,7 +175,7 @@ export function HojaProduccion() {
           {pendientes.length === 0 ? <Vacio titulo="No hay pedidos pendientes" icono="clipboard" /> : (
             <div className="table-wrap"><table className="table">
               <thead><tr><th>Se produce</th><th>Turno</th><th>Pedido</th>{pendientes.some((p) => p.cliente) && <th>Cliente</th>}<th>Entrega</th><th>Productos</th></tr></thead>
-              <tbody>{pendientes.map((p) => <tr key={p.codigo}><td>{dma(p.produce)}{p.atrasado && <> <Insignia tono="danger" punto>Atrasado</Insignia></>}</td><td>{p.turnoNombre ?? '—'}</td><td><strong>{p.codigo}</strong></td>{pendientes.some((x) => x.cliente) && <td>{p.cliente}</td>}
+              <tbody>{pendientes.map((p) => <tr key={p.codigo}><td>{dma(p.produce)}{p.atrasado && <> <Insignia tono="danger" punto>Atrasado</Insignia></>}{p.faltoLote && <div><Insignia tono="warn">Faltó producción · {p.faltoLote}</Insignia></div>}</td><td>{p.turnoNombre ?? '—'}</td><td><strong>{p.codigo}</strong></td>{pendientes.some((x) => x.cliente) && <td>{p.cliente}</td>}
                 <td>{dma(p.fecha)}{p.entrega ? ` · ${p.entrega.toLowerCase()}` : ''}</td><td className="t-muted">{p.items.map((i) => `${num(i.cantidad)} ${i.producto}`).join(', ')}</td></tr>)}</tbody>
             </table></div>
           )}

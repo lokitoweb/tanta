@@ -783,11 +783,13 @@ export async function rutasOperaciones(app: FastifyInstance) {
         await c.query(`UPDATE core.cuenta_por_cobrar SET estado = 'ANULADA', saldo = 0 WHERE venta_id = $1`, [v.id]);
         // Un pedido despachado vuelve a «Listo» con su stock reservado: así se puede volver a despachar.
         if (v.pedido_id) {
-          const ped = (await c.query<{ estado: string }>('SELECT estado FROM core.pedido WHERE id = $1 FOR UPDATE', [v.pedido_id])).rows[0];
+          const ped = (await c.query<{ estado: string; es_oferta: boolean }>('SELECT estado, es_oferta FROM core.pedido WHERE id = $1 FOR UPDATE', [v.pedido_id])).rows[0];
           if (ped?.estado === 'DESPACHADO') {
             await c.query('UPDATE core.pedido_detalle SET cantidad_despachada = 0 WHERE pedido_id = $1', [v.pedido_id]);
             const reservado = await reservarListo(c, v.pedido_id, false, true);
-            await c.query('UPDATE core.pedido SET estado = $2 WHERE id = $1', [v.pedido_id, reservado ? 'LISTO' : 'EN_PRODUCCION']);
+            // Sin pan para volver a apartarlo, regresa a pendientes de producción (la venta de stock no se produce).
+            if (reservado || ped.es_oferta) await c.query('UPDATE core.pedido SET estado = $2 WHERE id = $1', [v.pedido_id, reservado ? 'LISTO' : 'EN_PRODUCCION']);
+            else await c.query("UPDATE core.pedido SET estado = 'CONFIRMADO', hoja_id = NULL WHERE id = $1", [v.pedido_id]);
           }
         }
         await c.query(`UPDATE core.venta SET estado = 'ANULADA', anulada_en = now(), anulada_por = $2, motivo_anulacion = $3 WHERE id = $1`,

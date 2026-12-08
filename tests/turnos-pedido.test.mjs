@@ -192,3 +192,40 @@ test('un pedido que no se produjo en su turno entra en la hoja actual, salvo que
     sql(`UPDATE core.turno_produccion SET activo = false WHERE codigo = '${ta}'`);
   }
 });
+
+test('el pan del lote es de sus pedidos (aunque haya vencido apartado); si falta, el pedido vuelve a pendientes; el retiro respeta lo apartado', async () => {
+  const alm = await login('jramos'), t = `LT${sufijo}`, estado = (c) => sql(`SELECT estado || '/' || coalesce(falto_lote, '-') FROM core.pedido WHERE codigo = '${c}'`);
+  const f = sql(`SELECT ('${fecha}'::date + 60)::text`);
+  const reservado = sql(`SELECT reservado FROM core.producto WHERE id = '${productoId}'`);
+  sql(`INSERT INTO core.turno_produccion (codigo, nombre, orden) VALUES ('${t}', 'Lote ${sufijo}', 97)`);
+  // 10 panes vencidos y todo el stock apartado para otros pedidos: el stock libre los resta dos veces.
+  sql(`INSERT INTO core.lote_producto (producto_id, lote, vence_en, cantidad_inicial, saldo) VALUES ('${productoId}', 'V${sufijo}', core.hoy_lima() - 1, 10, 10)`);
+  sql(`UPDATE core.producto SET stock = stock + 10, reservado = stock + 10 WHERE id = '${productoId}'`);
+  const producir = async (real) => {
+    const p = await pedir(null, f);
+    assert.equal(p.s, 201, JSON.stringify(p.b));
+    sql(`UPDATE core.pedido SET estado = 'CONFIRMADO', fecha_entrega = '${f}', turno = '${t}' WHERE codigo = '${p.b.codigo}'`);
+    const h = await api(maestro, 'POST', '/produccion/hoja/cerrar-pedidos', { fecha: f, turno: t, atrasados: false });
+    assert.equal(h.s, 201, JSON.stringify(h.b));
+    const r = await api(maestro, 'POST', `/produccion/hojas/${encodeURIComponent(h.b.codigo)}/cerrar`, { lineas: [{ productoId, real }], confirmar: true });
+    assert.equal(r.s, 200, JSON.stringify(r.b));
+    return { ped: p.b.codigo, lote: h.b.codigo, r: r.b };
+  };
+  try {
+    const a = await producir(3);
+    assert.deepEqual([a.r.listos, a.r.sinStock, estado(a.ped)], [1, [], 'LISTO/-'], 'se hicieron sus 3 panes: queda listo');
+    const ret = await api(alm, 'POST', '/lotes-producto/retirar-vencidos', { productoIds: [productoId] });
+    assert.equal(ret.s, 409, 'todo el pan está apartado: no se retira');
+    assert.match(ret.b.detail, /apartado para pedidos listos/);
+    const b = await producir(1);
+    assert.deepEqual([b.r.sinStock, estado(b.ped)], [[b.ped], `CONFIRMADO/${b.lote}`], 'faltó pan: vuelve a pendientes');
+    assert.equal((await api(maestro, 'GET', '/produccion/pendientes')).b.find((x) => x.codigo === b.ped)?.faltoLote, b.lote);
+    assert.ok((await api(maestro, 'GET', `/produccion/hoja?turno=${t}&fecha=${f}`)).b.filas.some((x) => x.productoId === productoId), 'y entra en la siguiente hoja');
+    assert.equal((await api(maestro, 'GET', `/produccion/hojas/${encodeURIComponent(b.lote)}`)).b.filas[0]?.pedido, 3, 'el lote conserva lo solicitado');
+    for (const c of [a.ped, b.ped]) assert.equal((await api(ven, 'PATCH', `/pedidos/${c}/estado`, { estado: 'CANCELADO', motivo: 'Fin de prueba' })).s, 200);
+  } finally {
+    sql(`UPDATE core.producto SET stock = stock - (SELECT saldo FROM core.lote_producto WHERE lote = 'V${sufijo}'), reservado = ${reservado} WHERE id = '${productoId}'`);
+    sql(`UPDATE core.lote_producto SET saldo = 0 WHERE lote = 'V${sufijo}'`);
+    sql(`UPDATE core.turno_produccion SET activo = false WHERE codigo = '${t}'`);
+  }
+});

@@ -69,6 +69,12 @@ async function detalleHoja(codigo: string, ver: ReturnType<typeof vista>) {
   const { clientes, filas } = await matriz('p.hoja_id = $1', [h.id], ver.clientes);
   const ops = await q<Record<string, string>>(`SELECT o.codigo, o.producto_id, o.producto, o.cantidad, o.cantidad_producida, o.costo_total, p.precio_con_igv
     FROM core.orden_produccion o JOIN core.producto p ON p.id = o.producto_id WHERE o.hoja_id = $1 AND o.estado <> 'ANULADA' ORDER BY o.producto`, [h.id]);
+  // Lo solicitado es lo de la orden: un pedido al que le faltó pan ya pasó a otra hoja, pero el lote se hizo también para él.
+  for (const o of ops) {
+    const f = filas.find((x) => x.productoId === o.producto_id);
+    if (f) f.pedido = num(o.cantidad);
+    else filas.push({ productoId: o.producto_id, producto: o.producto, porCliente: {}, pedido: num(o.cantidad) });
+  }
   const igv = num((await uno<{ valor: string }>("SELECT valor FROM core.parametro WHERE clave = 'igv'"))?.valor ?? '0.18');
   const resumen = ops.map((o) => {
     const real = o.cantidad_producida === null ? null : num(o.cantidad_producida);
@@ -133,13 +139,13 @@ export async function rutasHojas(app: FastifyInstance) {
     if (!exigir(req, reply, 'produccion.ver')) return;
     const ver = vista(req.usuario!.permisos);
     const filas = await q<Record<string, string>>(`
-      SELECT p.codigo, p.cliente, p.fecha_entrega::text fecha, p.turno, t.nombre turno_nombre, t.entrega, core.pedido_atrasado(p.fecha_entrega, p.turno) atrasado,
+      SELECT p.codigo, p.cliente, p.fecha_entrega::text fecha, p.turno, t.nombre turno_nombre, t.entrega, core.pedido_atrasado(p.fecha_entrega, p.turno) atrasado, p.falto_lote,
              (p.fecha_entrega - CASE WHEN coalesce(t.dia_anterior, true) THEN 1 ELSE 0 END)::text produce,
              json_agg(json_build_object('producto', d.producto, 'cantidad', d.cantidad) ORDER BY d.producto) items
       FROM core.pedido p JOIN core.pedido_detalle d ON d.pedido_id = p.id AND d.promocion_id IS NULL LEFT JOIN core.turno_produccion t ON t.codigo = p.turno
       WHERE p.estado = 'CONFIRMADO' AND p.hoja_id IS NULL
       GROUP BY p.id, t.codigo ORDER BY 8, p.turno NULLS LAST, p.creado_en LIMIT 300`);
-    return filas.map((f) => ({ codigo: f.codigo, ...(ver.clientes ? { cliente: f.cliente } : {}), fecha: f.fecha, turno: f.turno, turnoNombre: f.turno_nombre, entrega: f.entrega, produce: f.produce, atrasado: Boolean(f.atrasado),
+    return filas.map((f) => ({ codigo: f.codigo, ...(ver.clientes ? { cliente: f.cliente } : {}), fecha: f.fecha, turno: f.turno, turnoNombre: f.turno_nombre, entrega: f.entrega, produce: f.produce, atrasado: Boolean(f.atrasado), faltoLote: f.falto_lote,
       items: (f.items as unknown as Array<{ producto: string; cantidad: string }>).map((i) => ({ producto: i.producto, cantidad: num(i.cantidad) })) }));
   });
 
@@ -202,7 +208,7 @@ export async function rutasHojas(app: FastifyInstance) {
             [op, l.producto_id, rec.producto, rec.id, l.cantidad, p.data.fecha, req.usuario!.nombre, rec.merma_estandar, calc.unidadesObtenidas, calc.masaKg, hojaId])).rows[0].id;
           await congelarReceta(c, opId, rec.id);
         }
-        await c.query(`UPDATE core.pedido SET estado = 'EN_PRODUCCION', hoja_id = $2 WHERE id = ANY($1::uuid[])`, [pedidos, hojaId]);
+        await c.query(`UPDATE core.pedido SET estado = 'EN_PRODUCCION', hoja_id = $2, falto_lote = NULL WHERE id = ANY($1::uuid[])`, [pedidos, hojaId]);
         // El atrasado toma la entrega de esta hoja: Despacho y el cliente ven la fecha correcta.
         if (atrasados.length) await c.query('UPDATE core.pedido SET fecha_entrega = $2::date, turno = $3 WHERE id = ANY($1::uuid[])', [atrasados.map((x) => x.id), p.data.fecha, p.data.turno ?? null]);
         return { codigo: cod, movidos: atrasados.map((x) => x.codigo) };
@@ -244,17 +250,21 @@ export async function rutasHojas(app: FastifyInstance) {
         }
         await c.query('SELECT core.recalcular_costos()');
         await c.query(`UPDATE core.hoja_produccion SET estado = 'CERRADA', cerrada_por = $2, cerrada_en = now() WHERE id = $1`, [h.id, req.usuario!.id]);
-        // Con lo producido, los pedidos del lote quedan listos por orden de llegada; el que no alcance sigue en producción.
+        // Con lo producido, los pedidos del lote quedan listos por orden de llegada. Al que no le alcance vuelve a pendientes y entra en la siguiente hoja.
         const pedidos = (await c.query<{ id: string; codigo: string }>(`SELECT id, codigo FROM core.pedido WHERE hoja_id = $1 AND estado = 'EN_PRODUCCION' ORDER BY creado_en FOR UPDATE`, [h.id])).rows;
+        const lote = new Map(ops.map((o) => [o.producto_id, reales.get(o.producto_id)!.real]));
         const sinStock: string[] = [];
         for (const x of pedidos) {
-          if (await reservarListo(c, x.id)) await c.query(`UPDATE core.pedido SET estado = 'LISTO' WHERE id = $1`, [x.id]);
-          else sinStock.push(x.codigo);
+          if (await reservarListo(c, x.id, false, false, lote)) await c.query(`UPDATE core.pedido SET estado = 'LISTO' WHERE id = $1`, [x.id]);
+          else {
+            await c.query(`UPDATE core.pedido SET estado = 'CONFIRMADO', hoja_id = NULL, falto_lote = $2 WHERE id = $1`, [x.id, codigo]);
+            sinStock.push(x.codigo);
+          }
         }
         return { listos: pedidos.length - sinStock.length, sinStock };
       });
       await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: 'HOJA_PRODUCCION_CERRADA', entidad: 'hoja_produccion', entidadId: codigo, detalle: { ...p.data, ...r }, ip: req.ip });
-      if (r.sinStock.length) avisar([{ permiso: 'pedidos.gestionar' }], { tipo: 'pedido', titulo: `${codigo}: faltó producción`, cuerpo: `Sin stock para ${r.sinStock.join(', ')}: siguen en producción.`, ruta: '/ventas/pedidos' });
+      if (r.sinStock.length) avisar([{ permiso: 'pedidos.gestionar' }], { tipo: 'pedido', titulo: `${codigo}: faltó producción`, cuerpo: `No alcanzó para ${r.sinStock.join(', ')}: vuelven a pendientes y entran en la siguiente hoja.`, ruta: '/ventas/pedidos' });
       return { codigo, estado: 'CERRADA', ...r };
     } catch (e) {
       const err = e as Error & { status?: number };

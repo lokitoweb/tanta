@@ -413,7 +413,7 @@ class _DetalleHojaState extends State<DetalleHoja> {
       ], confirmar: fuera.isNotEmpty);
       await _cargar();
       final falta = (r['sinStock'] as List? ?? const []);
-      aviso.showSnackBar(SnackBar(content: Text('Grabado: los panes entraron al almacén · ${r['listos']} pedido(s) listo(s)${falta.isEmpty ? '' : ' · sin stock: ${falta.join(', ')}'}'), backgroundColor: falta.isEmpty ? TantaColors.stateOk : TantaColors.stateWarn));
+      aviso.showSnackBar(SnackBar(content: Text('Grabado: los panes entraron al almacén · ${r['listos']} pedido(s) listo(s)${falta.isEmpty ? '' : ' · no alcanzó para ${falta.join(', ')}: vuelve a pendientes y entra en la siguiente hoja'}'), backgroundColor: falta.isEmpty ? TantaColors.stateOk : TantaColors.stateWarn));
     } on ApiException catch (e) {
       aviso.showSnackBar(SnackBar(content: Text(e.mensaje), backgroundColor: TantaColors.stateDanger));
     } catch (_) {
@@ -591,7 +591,7 @@ class _PedidosPendientesProduccionState extends State<PedidosPendientesProduccio
                               ListTile(
                                 contentPadding: EdgeInsets.zero, dense: true,
                                 title: Text('${p['codigo']}${p['cliente'] == null ? '' : ' · ${p['cliente']}'}'),
-                                subtitle: Text('Entrega ${_dma('${p['fecha']}')}${p['entrega'] == null ? '' : ' en la ${'${p['entrega']}'.toLowerCase()}'} · '
+                                subtitle: Text('${p['faltoLote'] == null ? '' : 'Faltó producción en ${p['faltoLote']} · '}Entrega ${_dma('${p['fecha']}')}${p['entrega'] == null ? '' : ' en la ${'${p['entrega']}'.toLowerCase()}'} · '
                                     '${((p['items'] as List?) ?? const []).cast<Map>().map((i) => '${_c((i['cantidad'] as num?) ?? 0)} ${i['producto']}').join(', ')}'),
                               ),
                           ],
