@@ -203,7 +203,7 @@ export async function anularCobros(c: Cliente, ids: string[], usuarioId: string,
     for (const x of recibidos) {
       const m = medios.get(x.medio);
       const cuenta = m?.caja_chica ? (m.cuenta_caja ?? await cuentaEfectivo(c)) : m?.cuenta_caja;
-      if (!cuenta) throw fallo(422, `El medio ${m?.nombre ?? x.medio} no tiene cuenta de caja grande: asígnala en Maestros → Catálogos → Medios de pago.`);
+      if (!cuenta) throw fallo(422, `El medio ${m?.nombre ?? x.medio} no tiene cuenta de caja grande: asígnala en Maestros → Tablas auxiliares → Medios de pago.`);
       const p = porCuenta.get(cuenta) ?? { monto: 0, detalle: x.ap_codigo ? `caja chica ${x.ap_codigo} de ${x.vendedor}` : `rendición de ${x.vendedor} del ${x.fecha}` };
       p.monto += num(x.monto);
       porCuenta.set(cuenta, p);
@@ -345,7 +345,7 @@ export async function rutasCobranza(app: FastifyInstance) {
           FROM core.usuario u WHERE x.id = $1 AND x.estado = 'PENDIENTE' AND u.id = x.vendedor_id
           RETURNING x.fecha::text, x.vendedor_id, x.efectivo_esperado, x.esperado, u.nombre vendedor`, [id, p.data.efectivoRecibido.toFixed(2), p.data.nota, req.usuario!.id])).rows[0];
         if (!f) return undefined;
-        // Caja grande: cada medio entra a su cuenta (Catálogos → Medios de pago); el efectivo, por lo que se contó al recibir.
+        // Caja grande: cada medio entra a su cuenta (Tablas auxiliares → Medios de pago); el efectivo, por lo que se contó al recibir.
         const medios = (await c.query<{ codigo: string; caja_chica: boolean; cuenta_caja: string | null; nombre: string }>(
           'SELECT codigo, caja_chica, cuenta_caja, nombre FROM core.medio_pago WHERE codigo = ANY($1)', [Object.keys(f.esperado)])).rows;
         const efectivoCuenta = await cuentaEfectivo(c);
@@ -354,7 +354,7 @@ export async function rutasCobranza(app: FastifyInstance) {
           const monto = m.caja_chica ? (efectivoPuesto ? 0 : p.data.efectivoRecibido) : Number(f.esperado[m.codigo] ?? 0);
           if (m.caja_chica) efectivoPuesto = true;
           const cuenta = m.caja_chica ? (m.cuenta_caja ?? efectivoCuenta) : m.cuenta_caja;
-          if (!cuenta && monto > 0) throw Object.assign(new Error(`El medio ${m.nombre} no tiene cuenta de caja grande: asígnala en Maestros → Catálogos → Medios de pago.`), { status: 422 });
+          if (!cuenta && monto > 0) throw Object.assign(new Error(`El medio ${m.nombre} no tiene cuenta de caja grande: asígnala en Maestros → Tablas auxiliares → Medios de pago.`), { status: 422 });
           if (cuenta) await moverCaja(c, { cuenta, monto, tipo: 'RENDICION', concepto: `Rendición de ${f.vendedor} del ${f.fecha} · ${m.nombre.toLowerCase()}`, referencia: `REN ${f.fecha}`, origenId: id, usuarioId: req.usuario!.id });
         }
         // El efectivo entregado aunque no haya cobros en efectivo registrados (p. ej. un sobrante) también entra.
@@ -599,7 +599,7 @@ export async function rutasCobranza(app: FastifyInstance) {
   // Una serie nueva pasa a ser la activa de su tipo; la anterior queda en el historial (no se reutiliza).
   app.post('/series', { preHandler: autenticar }, async (req, reply) => {
     if (!exigir(req, reply, 'parametros.gestionar')) return;
-    // RECIBO (cobranza) o un tipo de Maestros → Catálogos → Comprobantes de venta.
+    // RECIBO (cobranza) o un tipo de Maestros → Tablas auxiliares → Comprobantes de venta.
     const p = await z.object({ tipo: z.string().trim().toUpperCase().max(20).refine(async (t) => t === 'RECIBO' || !!(await uno('SELECT 1 FROM core.tipo_comprobante_venta WHERE codigo = $1', [t])), 'Tipo de comprobante inválido.'), serie: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{4}$/, 'La serie tiene 4 letras o números') }).safeParseAsync(req.body);
     if (!p.success) return reply.code(422).send(error(422, 'DATOS_INVALIDOS', p.error.issues[0]?.message ?? 'Serie inválida.'));
     try {

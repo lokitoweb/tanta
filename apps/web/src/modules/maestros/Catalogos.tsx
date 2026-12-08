@@ -106,7 +106,7 @@ const DEF: Record<Ruta, { descripcion: string; nuevo: Reg; columnas: ColRep[]; c
   },
 };
 
-/** Maestros → Catálogos: listas que antes estaban fijas en el código. Solo el Administrador las mantiene. */
+/** Maestros → Tablas auxiliares: listas que antes estaban fijas en el código. Solo el Administrador las mantiene. */
 export function Catalogos() {
   const [pestana, setPestana] = useState<Ruta>('medios-pago');
   const { dataset } = useApp();

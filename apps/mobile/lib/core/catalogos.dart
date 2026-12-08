@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'api.dart';
 
-/// Catálogos administrables (Maestros → Catálogos en la web): medios de pago, tipos de documento,
+/// Catálogos administrables (Maestros → Tablas auxiliares en la web): medios de pago, tipos de documento,
 /// tipos de insumo y unidades. Se cargan una vez al entrar; las reglas salen de sus atributos.
 final catalogos = ValueNotifier<Map<String, dynamic>>({});
 

@@ -158,8 +158,8 @@ describe('Autorización por rol (field-level security)', () => {
   test('el menú del vendedor no incluye la sección de gerencia', async () => {
     const r = await pedir('/auth/yo', { token: tokens.cmedina });
     const grupos = r.datos.navegacion.map((g) => g.titulo);
-    assert.ok(!grupos.includes('Gerencia'));
-    assert.ok(grupos.includes('Comercial'));
+    assert.ok(!r.datos.navegacion.some((g) => g.items.some((i) => i.ruta === '/gerencia/dashboard')));
+    assert.ok(grupos.includes('Comercial y Despacho'));
   });
 });
 

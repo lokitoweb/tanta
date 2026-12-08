@@ -48,7 +48,7 @@ export function AppShell() {
         <nav className="sidebar__nav">
           {navegacionVisible.map((g) => (
             <div className="navgroup" key={g.titulo}>
-              <p className="navgroup__title">{g.titulo}</p>
+              {g.titulo && <p className="navgroup__title">{g.titulo}</p>}
               {g.items.map((i) => (
                 <NavLink
                   key={i.id}

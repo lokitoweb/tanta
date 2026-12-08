@@ -411,7 +411,7 @@ export async function rutasOperaciones(app: FastifyInstance) {
         const ped = await uno<{ cliente_id: string }>('SELECT cliente_id FROM core.pedido WHERE id = $1', [pedidoId]);
         if (!ped) throw Object.assign(new Error('El pedido no existe.'), { status: 404 });
         const credito = await uno<{ codigo: string }>('SELECT codigo FROM core.medio_pago WHERE es_credito AND activo AND en_ventas ORDER BY orden LIMIT 1');
-        if (!credito) throw Object.assign(new Error('Activa el medio «Crédito» en Catálogos: el despacho de pedidos queda por cobrar.'), { status: 409 });
+        if (!credito) throw Object.assign(new Error('Activa el medio «Crédito» en Tablas auxiliares: el despacho de pedidos queda por cobrar.'), { status: 409 });
         formaPago = credito.codigo; clienteId = ped.cliente_id; referenciaPago = '';
       }
       const medio = await medioPago(null, formaPago, 'ventas');

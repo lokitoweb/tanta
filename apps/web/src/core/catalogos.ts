@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/core/api';
 
-/** Catálogos administrables (Maestros → Catálogos). Las reglas salen de sus atributos, no del código. */
+/** Catálogos administrables (Maestros → Tablas auxiliares). Las reglas salen de sus atributos, no del código. */
 export interface MedioPago { codigo: string; nombre: string; requiereOperacion: boolean; enVentas: boolean; enCobranza: boolean; enCompras: boolean; cajaChica: boolean; esCredito: boolean; cuentaCaja: string | null; activo: boolean; orden: number }
 export interface TipoDocumento { codigo: string; nombre: string; creditoFiscal: boolean; activo: boolean; orden: number }
 export interface TipoInsumo { codigo: string; nombre: string; esHarina: boolean; activo: boolean; orden: number }
@@ -23,7 +23,7 @@ export interface Catalogos { tiposGasto: TipoGasto[]; mediosPago: MedioPago[]; t
 const vacio: Catalogos = { tiposGasto: [], mediosPago: [], tiposDocumento: [], tiposInsumo: [], unidades: [], presentacionesCompra: [], presentacionesVenta: [], bancos: [], comprobantesVenta: [], cuentasCaja: [], turnosProduccion: [], tiposReclamo: [] };
 let cache: Promise<Catalogos> | null = null;
 
-/** Recarga los catálogos (tras editarlos en Maestros → Catálogos). */
+/** Recarga los catálogos (tras editarlos en Maestros → Tablas auxiliares). */
 export const invalidarCatalogos = () => { cache = null; };
 
 /** Catálogos activos, una sola consulta compartida por todas las pantallas. */

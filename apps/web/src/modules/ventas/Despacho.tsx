@@ -72,7 +72,7 @@ export function Despacho() {
             <label key={e.id} className="field"><span className="field__label">{e.nombre} (hay {num(e.stock)} {e.unidad.toLowerCase()})</span>
               <InputNumero className="field__input" valor={aNumero(cargarA.empaques[e.id] ?? '')} onValor={(n) => { const v = String(n); setCargarA({ ...cargarA, empaques: { ...cargarA.empaques, [e.id]: v } }); }} /></label>
           ))}
-          {!datos?.empaques.length && <p className="dialogo__nota field--ancho">Sin materiales de empaque: regístralos como insumos de un tipo marcado «empaque» en Catálogos.</p>}
+          {!datos?.empaques.length && <p className="dialogo__nota field--ancho">Sin materiales de empaque: regístralos como insumos de un tipo marcado «empaque» en Tablas auxiliares.</p>}
         </div>}
       </Dialogo>
 

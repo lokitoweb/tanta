@@ -97,7 +97,7 @@ class _HojaProduccionState extends State<HojaProduccion> {
   Map<String, dynamic>? _hoja;
   List<Map<String, dynamic>> _hojas = const [];
   String? _error, _fecha;
-  // Turno elegido en la hoja (Maestros → Catálogos → Turnos de producción): sale en el PDF y se propone al cerrar pedidos.
+  // Turno elegido en la hoja (Maestros → Tablas auxiliares → Turnos de producción): sale en el PDF y se propone al cerrar pedidos.
   String? _turno;
   bool _ocupado = false;
   // Pedidos que no se pudieron producir en su turno: entran a la hoja actual salvo que se desmarquen.
@@ -166,7 +166,7 @@ class _HojaProduccionState extends State<HojaProduccion> {
 
   Future<void> _cerrarPedidos() async {
     final h = _hoja!;
-    // Turno (Maestros → Catálogos → Turnos de producción): mañana, noche…
+    // Turno (Maestros → Tablas auxiliares → Turnos de producción): mañana, noche…
     final turnos = turnosProduccion();
     String? turno = _turnoActual(turnos);
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(

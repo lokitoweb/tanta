@@ -146,7 +146,7 @@ export async function rutasMaestros(app: FastifyInstance) {
     lista: Array<z.infer<typeof Presentacion>> | undefined, presUnitaria?: string) {
     if (presUnitaria !== undefined) {
       if (!(await c.query('SELECT 1 FROM core.presentacion_venta WHERE codigo = $1 AND activo', [presUnitaria])).rowCount) {
-        throw fallo(422, `La presentación ${presUnitaria} no existe o está inactiva (Maestros → Catálogos → Presentaciones de venta).`);
+        throw fallo(422, `La presentación ${presUnitaria} no existe o está inactiva (Maestros → Tablas auxiliares → Presentaciones de venta).`);
       }
       await c.query('UPDATE core.producto SET presentacion_codigo = $2 WHERE id = $1', [productoId, presUnitaria]);
     }
@@ -170,7 +170,7 @@ export async function rutasMaestros(app: FastifyInstance) {
     if (codigos.length) {
       const ok = (await c.query<{ codigo: string; equivalencia: string }>('SELECT codigo, equivalencia FROM core.presentacion_venta WHERE codigo = ANY($1) AND activo', [codigos])).rows;
       const falta = codigos.find((k) => !ok.some((o) => o.codigo === k));
-      if (falta) throw fallo(422, `La presentación ${falta} no existe o está inactiva (Maestros → Catálogos → Presentaciones de venta).`);
+      if (falta) throw fallo(422, `La presentación ${falta} no existe o está inactiva (Maestros → Tablas auxiliares → Presentaciones de venta).`);
     }
     await c.query('DELETE FROM core.producto_presentacion WHERE producto_id = $1', [productoId]);
     for (const [i, x] of lista.entries()) {
@@ -232,7 +232,7 @@ export async function rutasMaestros(app: FastifyInstance) {
     const p = Producto.safeParse(req.body);
     if (!p.success) return invalido(reply, p.error);
     const antes = await uno<Record<string, string>>('SELECT nombre, precio_con_igv, estado FROM core.producto WHERE id = $1', [id]);
-    // Unidad de venta del catálogo de unidades (Maestros → Catálogos).
+    // Unidad de venta del catálogo de unidades (Maestros → Tablas auxiliares).
     if (!(await uno('SELECT 1 FROM core.unidad_medida WHERE codigo = $1 AND activo', [p.data.unidad]))) return reply.code(422).send(error(422, 'UNIDAD_INVALIDA', `La unidad ${p.data.unidad} no existe o está inactiva.`));
     if (!antes) return reply.code(404).send(error(404, 'NO_ENCONTRADO', 'El producto no existe.'));
     if (!(await uno('SELECT 1 FROM core.categoria WHERE id = $1', [p.data.categoriaId]))) return reply.code(422).send(error(422, 'CATEGORIA_INEXISTENTE', 'La categoría no existe.'));

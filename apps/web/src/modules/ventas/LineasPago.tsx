@@ -10,7 +10,7 @@ export interface LineaPago { monto: string; medio: string; referencia: string }
 export function useMediosCobro() {
   const cat = useCatalogos();
   const medios = cat.mediosPago.filter((m) => m.enCobranza);
-  // Informe QA #02, caso 03: el medio con la cuenta a la que llega (Maestros → Catálogos → Cuentas de caja), salvo el efectivo.
+  // Informe QA #02, caso 03: el medio con la cuenta a la que llega (Maestros → Tablas auxiliares → Cuentas de caja), salvo el efectivo.
   const etiqueta = (m: { nombre: string; cuentaCaja: string | null }) => {
     const k = cat.cuentasCaja.find((x) => x.codigo === m.cuentaCaja);
     return k && k.tipo !== 'EFECTIVO' ? `${m.nombre} · ${k.nombre}${k.numero ? ` · N.° ${k.numero}` : ''}` : m.nombre;

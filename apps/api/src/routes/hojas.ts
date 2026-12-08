@@ -171,7 +171,7 @@ export async function rutasHojas(app: FastifyInstance) {
     if (!p.success) return reply.code(422).send(error(422, 'DATOS_INVALIDOS', p.error.issues[0]?.message ?? 'Fecha inválida.'));
     try {
       const { codigo, movidos } = await tx(async (c) => {
-        // Turno del catálogo (Maestros → Catálogos → Turnos de producción): obligatorio mientras haya alguno activo.
+        // Turno del catálogo (Maestros → Tablas auxiliares → Turnos de producción): obligatorio mientras haya alguno activo.
         const turnos = (await c.query<{ codigo: string }>('SELECT codigo FROM core.turno_produccion WHERE activo')).rows.map((x) => x.codigo);
         if (turnos.length && !p.data.turno) throw fallo(422, 'Elige el turno de esta producción.');
         if (p.data.turno && !turnos.includes(p.data.turno)) throw fallo(422, 'Ese turno no existe o está inactivo.');

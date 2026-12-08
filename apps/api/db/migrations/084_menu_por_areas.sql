@@ -1,0 +1,50 @@
+-- Pedido del ing (08/12/2026): menú lateral por áreas de trabajo. Solo cambia grupo y orden; rutas y permisos quedan igual.
+-- El grupo vacío (Panel) va arriba, sin título. «Catálogos» pasa a «Tablas auxiliares» para no confundirlo con «Catálogo».
+UPDATE core.navegacion n SET grupo = v.grupo, grupo_orden = v.grupo_orden, orden = v.orden
+FROM (VALUES
+  ('n-panel', '', 1, 1),
+  ('n-produccion', 'Producción e Inventario', 2, 1),
+  ('n-hoja-produccion', 'Producción e Inventario', 2, 2),
+  ('n-almacen', 'Producción e Inventario', 2, 3),
+  ('n-vencidos', 'Producción e Inventario', 2, 4),
+  ('n-kardex', 'Producción e Inventario', 2, 5),
+  ('n-requisiciones', 'Producción e Inventario', 2, 6),
+  ('n-compras', 'Producción e Inventario', 2, 7),
+  ('n-conteos', 'Producción e Inventario', 2, 8),
+  ('n-pedidos', 'Comercial y Despacho', 3, 1),
+  ('n-despacho', 'Comercial y Despacho', 3, 2),
+  ('n-catalogo', 'Comercial y Despacho', 3, 3),
+  ('n-listas-precio', 'Comercial y Despacho', 3, 4),
+  ('n-promociones', 'Comercial y Despacho', 3, 5),
+  ('n-aprobaciones', 'Comercial y Despacho', 3, 6),
+  ('n-avisos-clientes', 'Comercial y Despacho', 3, 7),
+  ('n-reclamos', 'Comercial y Despacho', 3, 8),
+  ('n-caja-grande', 'Finanzas y Caja', 4, 1),
+  ('n-caja', 'Finanzas y Caja', 4, 2),
+  ('n-cobranza', 'Finanzas y Caja', 4, 3),
+  ('n-deudas', 'Finanzas y Caja', 4, 4),
+  ('n-pagos-costos', 'Finanzas y Caja', 4, 5),
+  ('n-gastos', 'Finanzas y Caja', 4, 6),
+  ('n-dashboard', 'Gerencia y Reportes', 5, 1),
+  ('n-analisis-precios', 'Gerencia y Reportes', 5, 2),
+  ('n-periodos', 'Gerencia y Reportes', 5, 3),
+  ('n-punto-equilibrio', 'Gerencia y Reportes', 5, 4),
+  ('n-reportes', 'Gerencia y Reportes', 5, 5),
+  ('n-productos', 'Maestros y Sistema', 6, 1),
+  ('n-insumos', 'Maestros y Sistema', 6, 2),
+  ('n-categorias', 'Maestros y Sistema', 6, 3),
+  ('n-recetas', 'Maestros y Sistema', 6, 4),
+  ('n-clientes', 'Maestros y Sistema', 6, 5),
+  ('n-proveedores', 'Maestros y Sistema', 6, 6),
+  ('n-cif', 'Maestros y Sistema', 6, 7),
+  ('n-almacenes', 'Maestros y Sistema', 6, 8),
+  ('n-usuarios', 'Maestros y Sistema', 6, 9),
+  ('n-roles', 'Maestros y Sistema', 6, 10),
+  ('n-parametros', 'Maestros y Sistema', 6, 11),
+  ('n-config', 'Maestros y Sistema', 6, 12),
+  ('n-catalogos', 'Maestros y Sistema', 6, 13),
+  ('n-auditoria', 'Maestros y Sistema', 6, 14)
+) AS v(id, grupo, grupo_orden, orden)
+WHERE n.id = v.id;
+
+UPDATE core.navegacion SET etiqueta = 'Tablas auxiliares' WHERE id = 'n-catalogos';

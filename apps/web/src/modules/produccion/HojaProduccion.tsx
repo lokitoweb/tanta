@@ -60,7 +60,7 @@ export function HojaProduccion() {
   const [ocupado, setOcupado] = useState(false);
   // Diferencia grande entre lo solicitado y lo producido: se graba solo tras confirmarla.
   const [confirmado, setConfirmado] = useState(false);
-  // Turno de la producción (Maestros → Catálogos → Turnos de producción) y filtro del historial por turno.
+  // Turno de la producción (Maestros → Tablas auxiliares → Turnos de producción) y filtro del historial por turno.
   const { turnosProduccion } = useCatalogos();
   const [turno, setTurno] = useState('');
   const [filtroTurno, setFiltroTurno] = useState('');

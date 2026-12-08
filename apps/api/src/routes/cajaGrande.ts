@@ -27,7 +27,7 @@ export async function moverCaja(c: PoolClient, m: { cuenta: string; monto: numbe
   if (!cta) throw fallo(422, `La cuenta de caja grande ${m.cuenta} no existe o está inactiva.`);
   if (monto < 0) {
     const saldo = num((await c.query<{ s: string }>('SELECT core.saldo_cuenta($1) s', [m.cuenta])).rows[0].s);
-    // Sin decir cuánto hay: quien paga no necesariamente ve la caja grande (los saldos están en Operación → Caja grande).
+    // Sin decir cuánto hay: quien paga no necesariamente ve la caja grande (los saldos están en Finanzas → Caja grande).
     if (-monto > saldo + 0.005) throw fallo(422, `No hay saldo suficiente en «${cta.nombre}».`);
   }
   return (await c.query<{ codigo: string }>(`INSERT INTO core.movimiento_caja (cuenta, tipo, monto, concepto, referencia, origen_id, usuario_id)
@@ -45,7 +45,7 @@ export async function cuentaEfectivo(c: PoolClient): Promise<string> {
   const r = (await c.query<{ cuenta: string }>(`SELECT coalesce(
       (SELECT m.cuenta_caja FROM core.medio_pago m JOIN core.cuenta_caja k ON k.codigo = m.cuenta_caja AND k.activo WHERE m.caja_chica AND m.activo ORDER BY m.orden LIMIT 1),
       (SELECT codigo FROM core.cuenta_caja WHERE tipo = 'EFECTIVO' AND activo ORDER BY orden LIMIT 1)) cuenta`)).rows[0];
-  if (!r?.cuenta) throw fallo(422, 'No hay una cuenta de efectivo en caja grande: créala en Maestros → Catálogos → Cuentas de caja.');
+  if (!r?.cuenta) throw fallo(422, 'No hay una cuenta de efectivo en caja grande: créala en Maestros → Tablas auxiliares → Cuentas de caja.');
   return r.cuenta;
 }
 

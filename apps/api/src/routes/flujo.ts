@@ -61,7 +61,7 @@ const hoyMasDias = (ms: number) => new Date(Date.now() - 5 * 3_600_000 + ms).toI
 
 /* ------------------------------------------------ turnos de producción y franjas de entrega (Informe QA #02) */
 // Día 06:00–15:00 produce las entregas de la tarde del mismo día; Noche desde las 20:00 produce las de la mañana siguiente.
-// Las horas son del catálogo (Maestros → Catálogos → Turnos de producción). Momentos como texto 'YYYY-MM-DD HH:MM' (Lima).
+// Las horas son del catálogo (Maestros → Tablas auxiliares → Turnos de producción). Momentos como texto 'YYYY-MM-DD HH:MM' (Lima).
 export type TurnoCat = { codigo: string; nombre: string; entrega: string | null; dia_anterior: boolean; hora_inicio: string | null; hora_fin: string | null };
 export const momentoLima = () => { const a = hoyMasDias(0); return `${a.slice(0, 10)} ${a.slice(11, 16)}`; };
 export const masDias = (f: string, n: number) => new Date(Date.parse(`${f}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -350,7 +350,7 @@ export async function rutasFlujo(app: FastifyInstance) {
     // PED-03: recojo en tienda o delivery (con dirección).
     tipoEntrega: z.enum(['RECOJO', 'DELIVERY']).optional(),
     direccion: z.string().trim().max(200).default(''),
-    // Boleta, factura o nota de pedido (Maestros → Catálogos → Comprobantes de venta).
+    // Boleta, factura o nota de pedido (Maestros → Tablas auxiliares → Comprobantes de venta).
     comprobanteTipo: z.string().trim().toUpperCase().max(20).optional(),
     // Informe QA/UX: entrega en la mañana (turno noche) o en la tarde (turno día). Sin turno: entra a la primera hoja de su fecha.
     turno: z.string().trim().toUpperCase().max(20).optional(),

@@ -9,7 +9,7 @@ import { avisar } from './notificaciones.js';
 /**
  * Reclamos (pedido del ingeniero): el cliente lo registra desde la app (con su pedido y una foto si quiere), la panadería
  * responde y lo lleva por sus estados (Abierto → En proceso → Resuelto → Cerrado) y cada paso queda en el seguimiento.
- * Los motivos son un catálogo (Maestros → Catálogos → Tipos de reclamo). El cliente solo ve los suyos.
+ * Los motivos son un catálogo (Maestros → Tablas auxiliares → Tipos de reclamo). El cliente solo ve los suyos.
  */
 
 const ESTADOS = ['ABIERTO', 'EN_PROCESO', 'RESUELTO', 'CERRADO'] as const;

@@ -196,7 +196,7 @@ function Series() {
   };
   return (
     <Tarjeta>
-      <TarjetaTitulo titulo="Series de comprobantes" subtitulo="Una serie activa por tipo (Maestros → Catálogos → Comprobantes de venta) y la del recibo · correlativo único" />
+      <TarjetaTitulo titulo="Series de comprobantes" subtitulo="Una serie activa por tipo (Maestros → Tablas auxiliares → Comprobantes de venta) y la del recibo · correlativo único" />
       {cargaError ? <Vacio titulo="No se pudo cargar" detalle={cargaError} onReintentar={() => { setCargaError(null); setSeries(null); void cargar(); }} />
         : series === null ? <TablaEsqueleto filas={2} columnas={4} />
         : <div className="table-wrap"><table className="table table--compacta">

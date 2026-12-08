@@ -31,7 +31,7 @@ const aviso = (tono: 'ok' | 'danger', texto: string) => <div className={`aviso a
 /* ---------------------------------------------------------------- Clientes */
 export function Clientes() {
   const vendedores = useOpciones('/vendedores', (r) => String(r.nombre));
-  // Listas administrables (Maestros → Listas de precios): cada una con sus precios por producto.
+  // Listas administrables (Comercial → Listas de precios): cada una con sus precios por producto.
   const listas = useOpciones('/listas-precio', (r) => String(r.nombre) + (r.activa ? '' : ' (inactiva)'), (r) => String(r.codigo));
   const [dirs, setDirs] = useState<{ id: string; nombre: string } | null>(null);
   return (
@@ -58,7 +58,7 @@ export function Clientes() {
           alClic: (f) => setDirs({ id: String(f.id), nombre: String(f.nombre) }),
           // La ficha se cierra al abrirlas: así no se guarda encima una dirección principal vieja.
           ayuda: 'Alias, teléfono, editar y elegir la principal. El cliente elige entre ellas al pedir. Guarda antes los cambios de la ficha (se cierra al abrirlas)' },
-        { key: 'listaPrecio', label: 'Lista de precios', tipo: 'select', opciones: listas, ayuda: 'Se crean y ponen sus precios en Maestros → Listas de precios' },
+        { key: 'listaPrecio', label: 'Lista de precios', tipo: 'select', opciones: listas, ayuda: 'Se crean y ponen sus precios en Comercial → Listas de precios' },
         { key: 'condicionPago', label: 'Condición de pago', tipo: 'select', opciones: [{ valor: 'CONTADO', texto: 'Contado' }, { valor: 'CREDITO', texto: 'Crédito (puede comprar a plazo)' }] },
         { key: 'diasCredito', label: 'Días de crédito', tipo: 'numero' }, { key: 'limiteCredito', label: 'Límite de crédito (S/)', tipo: 'numero' },
         { key: 'vendedorId', label: 'Vendedor asignado', tipo: 'select', opciones: [{ valor: '', texto: 'Sin asignar' }, ...vendedores] },
@@ -140,7 +140,7 @@ export function Productos() {
   const { dataset, puede, refrescarDatos } = useApp();
   const cat = useCatalogos();
   const cats = dataset.categorias.map((c) => ({ valor: c.id, texto: c.nombre }));
-  // Todos los SKU (#1, #2, #3…) eligen del mismo catálogo: Maestros → Catálogos → Presentaciones de venta.
+  // Todos los SKU (#1, #2, #3…) eligen del mismo catálogo: Maestros → Tablas auxiliares → Presentaciones de venta.
   const presVenta = cat.presentacionesVenta.map((p) => ({ valor: p.codigo, texto: p.nombre }));
   const equiv = (codigo: unknown) => cat.presentacionesVenta.find((p) => p.codigo === codigo)?.equivalencia ?? 1;
   // El precio del producto se guarda por unidad (costos y margen son por unidad): SKU #1 «Paquete x 6» a S/ 48 = S/ 8 la unidad.
@@ -222,7 +222,7 @@ export function Productos() {
           { key: 'vidaUtilDias', label: 'Días de vida útil', tipo: 'numero', ayuda: 'Cada horneada guarda su fecha de producción y de vencimiento' },
           { key: 's-sku1', label: 'SKU #1 · presentación principal', tipo: 'seccion' },
           { key: 'sku', label: 'SKU (código de barras)', max: 30, placeholder: 'Opcional' },
-          { key: 'presentacionCodigo', label: 'Presentación', tipo: 'select', opciones: presVenta, ayuda: 'Del catálogo Presentaciones de venta (Maestros → Catálogos); la misma lista que los demás SKU' },
+          { key: 'presentacionCodigo', label: 'Presentación', tipo: 'select', opciones: presVenta, ayuda: 'Del catálogo Presentaciones de venta (Maestros → Tablas auxiliares); la misma lista que los demás SKU' },
           { key: 'precioConIgv', label: 'Precio de venta con IGV (S/)', tipo: 'numero', requerido: true,
             ayuda: 'Precio de esta presentación. Si es un paquete, el sistema calcula el de cada unidad' },
           { key: 'c-neto', label: 'Precio sin IGV (S/)', tipo: 'calculado', calcular: (form) => (Number.isFinite(neto(form)) ? money(neto(form)) : '—'), ayuda: `Precio con IGV ÷ ${(1 + igv).toFixed(2)}` },
@@ -423,13 +423,13 @@ export function Insumos() {
         campos={[
           campoCodigo('INS-001'),
           { key: 'nombre', label: 'Nombre', requerido: true, max: 120 },
-          { key: 'tipo', label: 'Tipo', tipo: 'select', opciones: cat.tiposInsumo.map((t) => ({ valor: t.codigo, texto: t.esHarina ? `${t.nombre} (suma 100 % panadero)` : t.nombre })), ayuda: 'Se administran en Maestros → Catálogos' },
+          { key: 'tipo', label: 'Tipo', tipo: 'select', opciones: cat.tiposInsumo.map((t) => ({ valor: t.codigo, texto: t.esHarina ? `${t.nombre} (suma 100 % panadero)` : t.nombre })), ayuda: 'Se administran en Maestros → Tablas auxiliares' },
           { key: 'unidad', label: 'Unidad base', tipo: 'select', opciones: op(cat.unidades), ayuda: 'kg, L o unidad. En la receta se puede escribir en g o ml' },
           { key: 's-compra', label: 'Cómo se compra', tipo: 'seccion' },
           { key: 'presentacionCodigo', label: 'Presentación de compra', tipo: 'select',
             opciones: [{ valor: '', texto: 'Elige…' }, ...presCompra.map((p) => ({ valor: p.codigo, texto: p.nombre }))],
             alCambiar: (v) => { const p = presCompra.find((x) => x.codigo === v); return p ? { cantPresentacion: p.equivalencia, presentacion: p.nombre } : {}; },
-            ayuda: 'Saco x 50 kg, botella 900 ml… (Maestros → Catálogos → Presentaciones de compra)' },
+            ayuda: 'Saco x 50 kg, botella 900 ml… (Maestros → Tablas auxiliares → Presentaciones de compra)' },
           { key: 'cantPresentacion', label: 'Equivalencia (unidad base que trae una presentación)', tipo: 'numero', requerido: true, ayuda: 'Mayor que 0. Saco x 50 kg = 50 · celda x 30 = 30 · botella 1 L de aceite con base kg = 0.92' },
           { key: 'equivKg', label: 'Conversión a kg (por 1 unidad base)', tipo: 'numero', ayuda: 'Para aceite, leche, huevos… que se compran en L o unidad y se pesan en kg. Aceite: 0.916 · huevo: 0.05' },
           { key: 'unidadInventario', label: 'Unidad en la que se lleva el stock', tipo: 'select', opciones: op(cat.unidades), ayuda: 'No se cambia si el insumo ya tiene stock' },
@@ -571,7 +571,7 @@ export function Proveedores() {
         { key: 'estado', label: 'Estado', tipo: 'select', opciones: ESTADOS },
         { key: 'cuentas', label: 'Datos de las cuentas', tipo: 'filas', ancho: true, agregar: 'Agregar cuenta', nuevaFila: { banco: bancos[0]?.valor ?? '', numero: '' },
           columnasFila: [{ key: 'banco', label: 'Banco', tipo: 'select', opciones: bancos }, { key: 'numero', label: 'N.° de cuenta o CCI', max: 40 }],
-          ayuda: 'Puede tener una o más. Los bancos se administran en Maestros → Catálogos.' },
+          ayuda: 'Puede tener una o más. Los bancos se administran en Maestros → Tablas auxiliares.' },
       ]} />
   );
 }

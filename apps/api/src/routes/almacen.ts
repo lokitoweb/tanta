@@ -56,7 +56,7 @@ export async function rutasAlmacen(app: FastifyInstance) {
     if (cuentas.length) {
       const ok = (await c.query<{ codigo: string }>('SELECT codigo FROM core.banco WHERE codigo = ANY($1) AND activo', [cuentas.map((k) => k.banco)])).rows.map((x) => x.codigo);
       const falta = cuentas.find((k) => !ok.includes(k.banco));
-      if (falta) throw fallo(422, `El banco ${falta.banco} no existe o está inactivo (Maestros → Catálogos → Bancos).`);
+      if (falta) throw fallo(422, `El banco ${falta.banco} no existe o está inactivo (Maestros → Tablas auxiliares → Bancos).`);
     }
     await c.query('DELETE FROM core.proveedor_cuenta WHERE proveedor_id = $1', [proveedorId]);
     for (const [i, k] of cuentas.entries()) {
