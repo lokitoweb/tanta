@@ -9,6 +9,7 @@ import { actor, fallo, responder } from './almacen.js';
 import { medioPago, exigirOperacion } from './catalogos.js';
 import { guardarImagen } from './sistema.js';
 import { moverCaja, anularMovimientos, cuentaEfectivo } from './cajaGrande.js';
+import { cerrarOtrosMedios } from './cobranza.js';
 
 /**
  * Deudas por pagar y cajas (informe de compra de insumos v1.1, secciones 3.2, 5.5 y RN-10 a RN-13).
@@ -77,13 +78,16 @@ export async function rutasPagos(app: FastifyInstance) {
                SELECT 'INGRESO', coalesce(r.numero, 'Cobro'), NULL, cl.nombre, sum(b.monto), min(b.creado_en), b.estado, b.medio
                FROM core.cobranza b JOIN core.cuenta_por_cobrar xc ON xc.id = b.cxc_id JOIN core.cliente cl ON cl.id = xc.cliente_id LEFT JOIN core.recibo r ON r.id = b.recibo_id
                WHERE b.apertura_id = a.id GROUP BY r.numero, cl.nombre, b.estado, b.medio, CASE WHEN r.numero IS NULL THEN b.id END) x), '[]') pagos,
-             -- Otros cobros de la misma persona mientras la caja estuvo abierta (Yape, transferencia…): no entran al cajón,
-             -- van por la rendición a su cuenta; la liquidación los muestra aparte, solo para información.
+             -- Otros cobros de la misma persona (Yape, transferencia…): no entran al cajón, pasan a su cuenta al cerrar la caja.
+             -- Los de mientras estuvo abierta, los que esta caja cerró y, si sigue abierta, los que cerrará de ese día.
              coalesce((SELECT json_agg(o ORDER BY o.fecha) FROM (
-               SELECT coalesce(r.numero, 'Cobro') codigo, cl.nombre cliente, b.medio, sum(b.monto) monto, min(b.creado_en) fecha
+               SELECT coalesce(r.numero, 'Cobro') codigo, cl.nombre cliente, b.medio, sum(b.monto) monto, min(b.creado_en) fecha, bool_or(rc.id IS NULL OR rc.estado = 'PENDIENTE') pendiente
                FROM core.cobranza b JOIN core.cuenta_por_cobrar xc ON xc.id = b.cxc_id JOIN core.cliente cl ON cl.id = xc.cliente_id LEFT JOIN core.recibo r ON r.id = b.recibo_id
+                 LEFT JOIN core.rendicion_cobranza rc ON rc.id = b.rendicion_id LEFT JOIN core.medio_pago mp ON mp.codigo = b.medio
                WHERE b.registrado_por = a.abierta_por AND b.apertura_id IS NULL AND b.estado = 'VIGENTE'
-                 AND b.creado_en >= a.abierta_en AND b.creado_en <= coalesce(a.cerrada_en, now())
+                 AND (rc.apertura_id = a.id OR (rc.apertura_id IS NULL AND b.creado_en >= a.abierta_en AND b.creado_en <= coalesce(a.cerrada_en, now()))
+                   OR (a.estado = 'ABIERTA' AND NOT mp.caja_chica AND (rc.id IS NULL OR rc.estado = 'PENDIENTE')
+                       AND (b.creado_en AT TIME ZONE 'America/Lima')::date >= (a.abierta_en AT TIME ZONE 'America/Lima')::date))
                GROUP BY r.numero, cl.nombre, b.medio, CASE WHEN r.numero IS NULL THEN b.id END) o), '[]') otros
       FROM core.caja_apertura a JOIN core.usuario ua ON ua.id = a.abierta_por LEFT JOIN core.usuario uc ON uc.id = a.cerrada_por
       WHERE $1::boolean OR a.abierta_por = $2
@@ -119,7 +123,7 @@ export async function rutasPagos(app: FastifyInstance) {
     });
   });
 
-  // Cierre: se registra lo contado y la diferencia contra el saldo esperado.
+  // Cierre: se registra lo contado y la diferencia contra el saldo esperado. Cierra todo: el efectivo y también Yape, transferencias…
   app.post('/cajas/chica/:codigo/cerrar', { preHandler: autenticar }, async (req, reply) => {
     if (!['caja.abrir', 'compras.pagar'].some((x) => req.usuario!.permisos.has(x))) return reply.code(403).send(error(403, 'SIN_PERMISO', 'Falta el permiso caja.abrir.'));
     const { codigo } = req.params as { codigo: string };
@@ -136,7 +140,8 @@ export async function rutasPagos(app: FastifyInstance) {
         // Lo contado vuelve al efectivo de caja grande (la diferencia queda registrada en la caja).
         await moverCaja(c, { cuenta: a.cuenta_origen ?? await cuentaEfectivo(c), monto: p.data.montoContado, tipo: 'CIERRE_CAJA_CHICA',
           concepto: `Cierre de la caja chica ${codigo}`, referencia: codigo, origenId: a.id, usuarioId: req.usuario!.id });
-        return { esperado, diferencia: Math.round((p.data.montoContado - esperado) * 100) / 100 };
+        const otros = await cerrarOtrosMedios(c, { aperturaId: a.id, codigo, vendedorId: a.abierta_por, usuarioId: req.usuario!.id });
+        return { esperado, diferencia: Math.round((p.data.montoContado - esperado) * 100) / 100, ...otros };
       });
       await auditar({ ...actor(req), accion: 'CAJA_CHICA_CERRADA', entidad: 'caja_apertura', entidadId: codigo, detalle: { ...p.data, ...r } });
       return { codigo, estado: 'CERRADA', ...r };

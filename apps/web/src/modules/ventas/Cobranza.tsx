@@ -17,6 +17,8 @@ interface Rendicion { id: string; estado: 'PENDIENTE' | 'RECIBIDA'; fecha: strin
 interface CajaVendedor { vendedorId: string; vendedor: string; porMedio: Record<string, number>; pagos: number; total: number; efectivo: number; rendicion: Rendicion | null;
   /** Lo que aún no entró a caja (sin rendir o en la rendición pendiente). */ porRendir: { porMedio: Record<string, number>; total: number; efectivo: number } }
 interface Cierre { fecha: string; total: number; porMedio: Array<{ medio: string; monto: number }>; lineas: Array<{ medio: string; vendedor: string; pagos: number; monto: number }>;
+  /** Efectivo del día que entró a una caja chica, y quién tiene la suya abierta (al cerrarla se cierra todo). */
+  cajasChicas: Array<{ codigo: string; estado: string; vendedorId: string; vendedor: string; pagos: number; monto: number }>; conCajaAbierta: string[];
   liquidacion: { ingresos: Array<{ medio: string; monto: number }>; gastos: Array<{ medio: string; monto: number }>; totalIngresos: number; totalGastos: number; neto: number;
     detalleGastos: Array<{ codigo: string; concepto: string; tipo: string; medio: string; monto: number }> };
   vendedores: CajaVendedor[]; pendientes: Array<{ fecha: string; vendedor: string; total: number; estado: string }> }
@@ -106,7 +108,7 @@ export function Cobranza() {
         </div>
       ),
     },
-    { key: 'saldo', header: 'Saldo', align: 'right', render: (c) => <strong>{money(c.saldo)}</strong> },
+    { key: 'saldo', header: 'Deuda', align: 'right', render: (c) => <strong>{money(c.saldo)}</strong> },
     {
       key: 'vencido', header: 'Vencido', align: 'right',
       render: (c) => c.vencido > 0
@@ -140,7 +142,7 @@ export function Cobranza() {
       <Encabezado
         titulo="Cobranza"
         descripcion="Cartera por cliente y antigüedad de saldos · pagos totales o parciales con referencia de operación"
-        acciones={<><Boton icono="download" onClick={() => exportarExcel('cuentas-por-cobrar', dataset.clientes.map((c) => ({ ...c })))}>Excel</Boton><Boton icono="report" onClick={exportarPdf}>PDF</Boton>{puede('cobranza.registrar') && <Boton variant="primary" icono="plus" onClick={() => abrirPago()}>Registrar pago</Boton>}</>}
+        acciones={<><Boton icono="download" onClick={() => exportarExcel('cuentas-por-cobrar', dataset.clientes.map(({ saldo, ...c }) => ({ ...c, deuda: saldo })))}>Excel</Boton><Boton icono="report" onClick={exportarPdf}>PDF</Boton>{puede('cobranza.registrar') && <Boton variant="primary" icono="plus" onClick={() => abrirPago()}>Registrar pago</Boton>}</>}
       />
       {aviso && <div className={`aviso aviso--${aviso.tono}`} role="status"><span className="aviso__icono">{aviso.tono === 'ok' ? '✓' : '!'}</span><div><p>{aviso.texto}</p></div></div>}
       <Dialogo abierto={pago !== null} titulo="Registrar pago" descripcion="Total o parcial. Marca las compras que paga; sin marcar se aplica a las más antiguas. Genera un recibo."
@@ -260,7 +262,7 @@ export function Cobranza() {
         </Tarjeta>
 
         <Tarjeta className="col-12">
-          <TarjetaTitulo titulo="Cierre del día y caja" subtitulo={`COB-09 · cobrado ${money(cierre?.total ?? 0)} · cada vendedor rinde su día y caja lo recibe`}
+          <TarjetaTitulo titulo="Cierre del día y caja" subtitulo={`COB-09 · cobrado ${money(cierre?.total ?? 0)} · al cerrar la caja chica se cierra todo; quien no usa caja rinde su día`}
             accion={<div className="fila-acciones">
               {mio && mio.porRendir.total > 0 && puede('cobranza.registrar') &&
                 <Boton variant="primary" icono="wallet" onClick={() => setRendir({ efectivo: (mio.rendicion?.estado === 'PENDIENTE' ? mio.rendicion.efectivoEntregado : mio.porRendir.efectivo).toFixed(2), nota: mio.rendicion?.estado === 'PENDIENTE' ? mio.rendicion.nota ?? '' : '' })}>
@@ -269,7 +271,7 @@ export function Cobranza() {
             </div>} />
           {cierreError ? <Vacio titulo="No se pudo cargar" detalle={cierreError} onReintentar={cargarCierre} />
             : cierre === null ? <PilaEsqueleto lineas={3} />
-            : cierre.vendedores.length ? (<>
+            : cierre.vendedores.length || cierre.cajasChicas.length ? (<>
             <p className="t-muted">{cierre.porMedio.map((m) => `${nombreMedio(m.medio).toLowerCase()} ${money(m.monto)}`).join(' · ')}</p>
             <div className="table-wrap"><table className="table table--compacta">
               <thead><tr><th>Vendedor</th><th>Cobrado por forma de pago</th><th className="t-right">Total</th><th className="t-right">Efectivo</th><th className="t-right">Entregó</th><th className="t-right">Diferencia</th><th className="t-right">Rendición</th><th /></tr></thead>
@@ -284,7 +286,7 @@ export function Cobranza() {
                     <td className="t-right">{r ? money(r.efectivoRecibido ?? r.efectivoEntregado) : '—'}</td>
                     <td className="t-right">{r ? <span className={Math.abs(r.diferencia) > 0.009 ? 't-neg' : 't-ok'}>{Math.abs(r.diferencia) > 0.009 ? money(r.diferencia) : 'Cuadra'}</span> : '—'}</td>
                     <td className="t-right">
-                      {!r ? <Insignia tono="warn" punto>Sin rendir</Insignia>
+                      {!r ? (cierre.conCajaAbierta.includes(v.vendedorId) ? <Insignia tono="info" punto>Se cierra con su caja</Insignia> : <Insignia tono="warn" punto>Sin rendir</Insignia>)
                         : r.estado === 'RECIBIDA' ? <Insignia tono="ok" punto>Recibida{r.recibidoPor ? ` · ${r.recibidoPor}` : ''}</Insignia>
                         : <Insignia tono="info" punto>Por recibir</Insignia>}
                       {r?.desactualizada && <div className="t-warn">cobró después de rendir</div>}
@@ -295,19 +297,27 @@ export function Cobranza() {
                       {r && <Boton icono="report" onClick={() => setAval(v.vendedorId)}>Liquidación</Boton>}</div></td>
                   </tr>
                 );
-              })}</tbody>
+              })}
+              {cierre.cajasChicas.map((k) => (
+                <tr key={k.codigo}>
+                  <td><strong>{k.vendedor}</strong><div className="t-muted">{k.pagos} cobro(s)</div></td>
+                  <td className="t-muted">efectivo {money(k.monto)} · caja chica {k.codigo}</td>
+                  <td className="t-right"><strong>{money(k.monto)}</strong></td>
+                  <td className="t-right">{money(k.monto)}</td><td className="t-right">—</td><td className="t-right">—</td>
+                  <td className="t-right">{k.estado === 'ABIERTA' ? <Insignia tono="info" punto>Caja abierta</Insignia> : <Insignia tono="ok" punto>Caja cerrada</Insignia>}</td><td />
+                </tr>))}</tbody>
             </table></div>
           </>) : <p className="t-muted">Sin cobros en esta fecha.</p>}
           {cierre && (cierre.liquidacion.totalIngresos > 0 || cierre.liquidacion.totalGastos > 0) && (
             <div className="liquidacion">
               <b>Liquidación diaria</b>
               <div className="table-wrap"><table className="table table--compacta">
-                <thead><tr><th>Medio de pago</th><th className="t-right">Ingresos por cobranza</th><th className="t-right">Gastos</th><th className="t-right">Neto</th></tr></thead>
+                <thead><tr><th>Medio de pago</th><th className="t-right">Ingresos por cobranza</th><th className="t-right">Gastos y pagos</th><th className="t-right">Neto por medio</th></tr></thead>
                 <tbody>{[...new Set([...cierre.liquidacion.ingresos, ...cierre.liquidacion.gastos].map((x) => x.medio))].map((m) => {
                   const entra = cierre.liquidacion.ingresos.find((x) => x.medio === m)?.monto ?? 0, sale = cierre.liquidacion.gastos.find((x) => x.medio === m)?.monto ?? 0;
                   return <tr key={m}><td>{nombreMedio(m)}</td><td className="t-right">{money(entra)}</td><td className="t-right">{money(sale)}</td><td className="t-right">{money(entra - sale)}</td></tr>;
                 })}</tbody>
-                <tfoot><tr><td><strong>Total</strong></td><td className="t-right"><strong>{money(cierre.liquidacion.totalIngresos)}</strong></td><td className="t-right"><strong>{money(cierre.liquidacion.totalGastos)}</strong></td><td className="t-right"><strong>{money(cierre.liquidacion.neto)}</strong></td></tr></tfoot>
+                <tfoot><tr><td><strong>Total</strong></td><td className="t-right"><strong>{money(cierre.liquidacion.totalIngresos)}</strong></td><td className="t-right"><strong>{money(cierre.liquidacion.totalGastos)}</strong></td><td /></tr></tfoot>
               </table></div>
               {cierre.liquidacion.detalleGastos.length > 0 && <p className="t-muted">{cierre.liquidacion.detalleGastos.map((g) => `${g.concepto} (${g.tipo.toLowerCase()}) ${money(g.monto)}`).join(' · ')}</p>}
             </div>

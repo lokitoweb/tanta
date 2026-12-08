@@ -730,6 +730,9 @@ class _CajaChicaState extends State<CajaChica> {
   static double _m(Object? v) => ((v as num?) ?? 0).toDouble();
   static String _f(Object? x) { final d = DateTime.tryParse('${x ?? ''}')?.toLocal(); return d == null ? '—' : DateFormat('dd/MM/yyyy HH:mm').format(d); }
 
+  /// «yape S/ 10.00 · plin S/ 5.00»: lo que no es efectivo y se cierra junto con la caja.
+  static String _medios(Map<String, double> m) => m.entries.map((e) => '${'${medioPago(e.key)?['nombre'] ?? e.key}'.toLowerCase()} ${dinero(e.value)}').join(' · ');
+
   /// Liquidación de la caja (abierta = vista previa; cerrada = con lo contado y la diferencia) para imprimir y firmar.
   Future<void> _liquidacion(Map<String, dynamic> a) async {
     final movs = ((a['pagos'] as List?) ?? const []).cast<Map<String, dynamic>>().where((p) => p['estado'] == 'VIGENTE');
@@ -740,9 +743,9 @@ class _CajaChicaState extends State<CajaChica> {
       datos: [('Caja', '${a['codigo']}'), ('Responsable', '${a['abiertaPor']}'), ('Abierta', _f(a['abiertaEn'])),
         ('Cerrada', a['cerradaEn'] == null ? 'Abierta (vista previa)' : '${_f(a['cerradaEn'])} · ${a['cerradaPor']}')],
       secciones: [('Ingresos: cobros en tienda', de('INGRESO'), 'Total cobrado'), ('Egresos: gastos y pagos', de('EGRESO'), 'Total egresos'),
-        // Yape, transferencias…: no entran al cajón (van por la rendición a su cuenta); solo informativo.
-        if (((a['otros'] as List?) ?? const []).isNotEmpty) ('Otros cobros del día (no entran a la caja: van a su cuenta por la rendición)',
-          [for (final o in ((a['otros'] as List?) ?? const []).cast<Map<String, dynamic>>()) ('${o['codigo']} · ${o['cliente']} · ${medioPago('${o['medio']}')?['nombre'] ?? o['medio']}', _m(o['monto']))], 'Total otros cobros')],
+        // Yape, transferencias…: no entran al cajón; pasan a su cuenta al cerrar la caja.
+        if (((a['otros'] as List?) ?? const []).isNotEmpty) ('Yape y otros medios (pasan a su cuenta al cerrar la caja)',
+          [for (final o in ((a['otros'] as List?) ?? const []).cast<Map<String, dynamic>>()) ('${o['codigo']} · ${o['cliente']} · ${medioPago('${o['medio']}')?['nombre'] ?? o['medio']}', _m(o['monto']))], 'Total otros medios')],
       resumen: [('Fondo inicial', _m(a['montoInicial']), false), ('(+) Cobros en tienda', _m(a['cobrado']), false), ('(−) Gastos y pagos', _m(a['pagado']), false),
         ('Saldo esperado', _m(a['saldo']), true), if (contado != null) ('Efectivo contado (pasa a caja grande)', contado, false), if (contado != null) ('Diferencia', contado - _m(a['saldo']), true)],
       nota: a['observacion'] as String?, firmas: ['Responsable: ${a['abiertaPor']}', 'Recibido por (caja grande)'],
@@ -753,6 +756,10 @@ class _CajaChicaState extends State<CajaChica> {
   Widget build(BuildContext context) {
     final a = _datos?['abierta'] as Map<String, dynamic>?;
     final saldo = ((a?['saldo'] as num?) ?? 0).toDouble();
+    final porCerrar = <String, double>{};
+    for (final o in ((a?['otros'] as List?) ?? const []).cast<Map<String, dynamic>>().where((o) => o['pendiente'] == true)) {
+      porCerrar.update('${o['medio']}', (x) => x + _m(o['monto']), ifAbsent: () => _m(o['monto']));
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Caja chica')),
       body: RefreshIndicator(
@@ -787,7 +794,9 @@ class _CajaChicaState extends State<CajaChica> {
             const Divider(height: 28),
             Text('Cerrar caja', style: Theme.of(context).textTheme.titleMedium),
             const Padding(padding: EdgeInsets.only(top: 4, bottom: 8),
-                child: Text('Cuenta el efectivo que queda: pasa a la caja grande, la diferencia queda registrada y se genera la liquidación para firmar.', style: TextStyle(fontSize: 12.5, color: TantaColors.textMuted))),
+                child: Text('Cuenta solo el efectivo. Al cerrar, el efectivo y lo cobrado por Yape y otros medios pasan juntos a la caja grande, y se genera la liquidación para firmar.', style: TextStyle(fontSize: 12.5, color: TantaColors.textMuted))),
+            if (porCerrar.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8),
+                child: Text('También se cierra: ${_medios(porCerrar)}', style: const TextStyle(fontWeight: FontWeight.w600))),
             TextField(controller: _contado, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(labelText: 'Efectivo contado (S/)',
                     helperText: _n(_contado) >= 0 ? 'Diferencia ${dinero(_n(_contado) - saldo)}' : 'Esperado ${dinero(saldo)}')),
@@ -802,7 +811,10 @@ class _CajaChicaState extends State<CajaChica> {
                 final d = await Api.instancia.cajaChica();
                 final cerrada = ((d['historial'] as List?) ?? const []).cast<Map<String, dynamic>>().where((x) => x['codigo'] == a['codigo']).firstOrNull;
                 if (cerrada != null) await _liquidacion(cerrada);
-                return dif == 0 ? 'Caja cerrada sin diferencias: el efectivo pasó a caja grande' : 'Caja cerrada con diferencia de ${dinero(dif)}';
+                final otros = (((r['otrosMedios'] as Map?)?['porMedio'] as Map?) ?? const {}).map((k, v) => MapEntry('$k', _m(v)));
+                final queda = _m(r['quedaPorRendir']);
+                return '${dif == 0 ? 'Caja cerrada sin diferencias' : 'Caja cerrada con diferencia de ${dinero(dif)}'}: el efectivo${otros.isEmpty ? '' : ' y ${_medios(otros)}'} en caja grande'
+                    '${queda > 0.009 ? '. Quedan ${dinero(queda)} por rendir (cobrados fuera de esta caja)' : ''}';
               }) : null,
               child: const Text('Cerrar caja'),
             ),

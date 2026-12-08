@@ -10,15 +10,15 @@ interface Apertura {
   cerradaEn: string | null; cerradaPor: string | null; montoContado: number | null; observacion: string | null;
   /** Movimientos: INGRESO = cobro en tienda (proveedor = cliente); EGRESO = pago a proveedor o gasto. */
   pagos: Array<{ tipo: 'INGRESO' | 'EGRESO'; codigo: string; compra: string | null; proveedor: string; monto: number; fecha: string; estado: string; medio: string }>;
-  /** Yape, transferencias… de la misma persona con la caja abierta: no entran al cajón (van por la rendición). */
-  otros?: Array<{ codigo: string; cliente: string; medio: string; monto: number }>;
+  /** Yape, transferencias… de la misma persona con la caja abierta: no entran al cajón; pasan a su cuenta al cerrar la caja. */
+  otros?: Array<{ codigo: string; cliente: string; medio: string; monto: number; pendiente: boolean }>;
 }
 const fecha = (x: string) => new Date(x).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' });
 
 /**
  * Caja chica de tienda (informe del ing, 01/12/2026): se abre con un fondo de caja grande (puede ser 0), recibe el efectivo
  * que cobra en tienda quien la abrió, paga los gastos menores y al cerrarla lo contado pasa a caja grande. El cierre se imprime
- * con firma del responsable. Yape, transferencias y demás no entran aquí: van a su cuenta.
+ * con firma del responsable. Yape, transferencias y demás no entran al cajón, pero se cierran con ella: pasan a su cuenta.
  */
 export function CajaChica() {
   const [datos, setDatos] = useState<{ abierta: Apertura | null; abiertas: Apertura[]; historial: Apertura[] } | null>(null);
@@ -37,15 +37,19 @@ export function CajaChica() {
   const { nombre: nombreMedio } = useMediosCobro();
   const vigentes = (x: Apertura, t: 'INGRESO' | 'EGRESO') => x.pagos.filter((p) => p.tipo === t && p.estado === 'VIGENTE');
 
+  // Lo que se cerrará junto con el efectivo, por medio de pago.
+  const porCerrar = Object.entries((a?.otros ?? []).filter((o) => o.pendiente).reduce<Record<string, number>>((m, o) => ({ ...m, [o.medio]: (m[o.medio] ?? 0) + o.monto }), {}));
+  const enTexto = (l: Array<[string, number]>) => l.map(([m, x]) => `${nombreMedio(m).toLowerCase()} ${money(x)}`).join(' · ');
+
   return (
     <>
-      <Encabezado titulo="Caja chica" descripcion="Caja de tienda: el efectivo que cobras entra aquí, de aquí salen los gastos menores y, al cerrarla, lo contado pasa a caja grande con su liquidación firmada." />
+      <Encabezado titulo="Caja chica" descripcion="Caja de tienda: el efectivo que cobras entra aquí, de aquí salen los gastos menores y, al cerrarla, se cierra todo: lo contado y lo cobrado por Yape y otros medios pasan a caja grande." />
       {liq && <DialogoLiquidacion abierto titulo="Liquidación de caja chica" archivo={`liquidacion-${liq.codigo.toLowerCase()}`} onCerrar={() => setLiq(null)}
         datos={[['Caja', liq.codigo], ['Responsable', liq.abiertaPor], ['Abierta', fecha(liq.abiertaEn)], ['Cerrada', liq.cerradaEn ? `${fecha(liq.cerradaEn)} · ${liq.cerradaPor}` : 'Abierta (vista previa)']]}
         secciones={[
           { titulo: 'Ingresos: cobros en tienda', filas: vigentes(liq, 'INGRESO').map((p) => [`${p.codigo} · ${p.proveedor}`, p.monto]), total: 'Total cobrado' },
           { titulo: 'Egresos: gastos y pagos', filas: vigentes(liq, 'EGRESO').map((p) => [`${p.codigo} · ${p.proveedor}${p.compra ? ` (${p.compra})` : ''}`, p.monto]), total: 'Total egresos' },
-          ...(liq.otros?.length ? [{ titulo: 'Otros cobros del día (no entran a la caja: van a su cuenta por la rendición)', filas: liq.otros.map((o) => [`${o.codigo} · ${o.cliente} · ${nombreMedio(o.medio)}`, o.monto] as [string, number]), total: 'Total otros cobros' }] : []),
+          ...(liq.otros?.length ? [{ titulo: 'Yape y otros medios (pasan a su cuenta al cerrar la caja)', filas: liq.otros.map((o) => [`${o.codigo} · ${o.cliente} · ${nombreMedio(o.medio)}`, o.monto] as [string, number]), total: 'Total otros medios' }] : []),
         ]}
         resumen={[['Fondo inicial', liq.montoInicial], ['(+) Cobros en tienda', liq.cobrado], ['(−) Gastos y pagos', liq.pagado], ['Saldo esperado', liq.saldo, true],
           ...(liq.montoContado === null ? [] : [['Efectivo contado (pasa a caja grande)', liq.montoContado] as [string, number], ['Diferencia', liq.montoContado - liq.saldo, true] as [string, number, boolean]])]}
@@ -70,7 +74,8 @@ export function CajaChica() {
         </Tarjeta>}
         <Tarjeta>
           <h3 className="card__title">Cerrar caja</h3>
-          <p className="t-muted">Cuenta el efectivo que queda: pasa a la caja grande, la diferencia queda registrada y se imprime la liquidación para firmar.</p>
+          <p className="t-muted">Cuenta solo el efectivo. Al cerrar, el efectivo y lo cobrado por Yape y otros medios pasan juntos a la caja grande, y se imprime la liquidación para firmar.</p>
+          {porCerrar.length > 0 && <p className="dialogo__nota">También se cierra: <b>{enTexto(porCerrar)}</b></p>}
           <div className="form form--2col">
             <label className="field"><span className="field__label">Efectivo contado (S/)</span>
               <input className="field__input" type="number" min="0" step="0.01" value={contado} onChange={(e) => setContado(e.target.value)} /></label>
@@ -79,12 +84,12 @@ export function CajaChica() {
           </div>
           {contado !== '' && <p className="dialogo__nota">Esperado {money(a.saldo)} · diferencia {money(Number(contado) - a.saldo)}</p>}
           <div className="form__acciones"><Boton variant="primary" disabled={contado === '' || Number(contado) < 0} onClick={() => void accion(async () => {
-            const r = await api<{ diferencia: number }>(`/cajas/chica/${a.codigo}/cerrar`, { method: 'POST', body: { montoContado: Number(contado), observacion: obs } });
+            const r = await api<{ diferencia: number; otrosMedios: { porMedio: Record<string, number>; total: number }; quedaPorRendir: number }>(`/cajas/chica/${a.codigo}/cerrar`, { method: 'POST', body: { montoContado: Number(contado), observacion: obs } });
             setContado(''); setObs('');
             // Al cerrar se abre la liquidación para imprimir y firmar.
             const d = await api<{ historial: Apertura[] }>('/cajas/chica');
             setLiq(d.historial.find((x) => x.codigo === a.codigo) ?? null);
-            return `Caja ${a.codigo} cerrada${r.diferencia ? ` con una diferencia de ${money(r.diferencia)}` : ' sin diferencias'}: ${money(Number(contado))} volvió a la caja grande.`;
+            return `Caja ${a.codigo} cerrada${r.diferencia ? ` con una diferencia de ${money(r.diferencia)}` : ' sin diferencias'}: efectivo ${money(Number(contado))}${r.otrosMedios.total ? ` · ${enTexto(Object.entries(r.otrosMedios.porMedio))}` : ''} en caja grande.${r.quedaPorRendir > 0.009 ? ` Quedan ${money(r.quedaPorRendir)} por rendir en Cobranza (cobrados fuera de esta caja).` : ''}`;
           })}>Cerrar caja</Boton></div>
         </Tarjeta>
       </>) : datos && (

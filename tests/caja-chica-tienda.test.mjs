@@ -40,6 +40,44 @@ before(async () => {
     UPDATE core.medio_pago SET cuenta_caja = '${CTA}' WHERE codigo = 'EFECTIVO';`);
   clienteId = sql(`WITH c AS (INSERT INTO core.cliente (codigo, nombre, limite_credito, condicion_pago) VALUES ('CT-${sufijo}', 'Cliente tienda ${sufijo}', 0, 'CONTADO') RETURNING id) SELECT id FROM c`);
 });
+// Al cerrar la caja se cierra todo (08/12/2026): Yape y demás pasan a su cuenta sin rendir aparte.
+test('cerrar la caja cierra también el Yape (aun el de una rendición pendiente); el efectivo sin caja queda por rendir', async () => {
+  const CY = `QY_${sufijo}`, enYape = () => Number(sql(`SELECT core.saldo_cuenta('${CY}')`));
+  assert.equal((await api(adm, 'POST', '/catalogos/cuentas-caja', { codigo: CY, nombre: `Yape tienda ${sufijo}`, tipo: 'EFECTIVO', orden: 92 })).s, 201);
+  const antes = sql("SELECT cuenta_caja FROM core.medio_pago WHERE codigo = 'YAPE'");
+  // Parte limpia: lo que otras pruebas dejaron por rendir no cuenta aquí.
+  sql("UPDATE core.cobranza SET estado = 'ANULADO' WHERE registrado_por = (SELECT id FROM core.usuario WHERE usuario = 'cmedina') AND estado = 'VIGENTE' AND apertura_id IS NULL AND (rendicion_id IS NULL OR rendicion_id IN (SELECT id FROM core.rendicion_cobranza WHERE estado = 'PENDIENTE'))");
+  sql(`UPDATE core.medio_pago SET cuenta_caja = '${CY}' WHERE codigo = 'YAPE'`);
+  const cobrar = async (monto, medio) => { const r = await api(ven, 'POST', '/cobranza/recibos', { clienteId, cxcIds: [deuda(monto)], pagos: [{ monto, medio, referencia: 'OP' + randomUUID().slice(0, 6) }] }); assert.equal(r.s, 201, JSON.stringify(r.b)); return r.b.numero; };
+  try {
+    sql("DELETE FROM core.rendicion_cobranza r WHERE estado = 'PENDIENTE' AND vendedor_id = (SELECT id FROM core.usuario WHERE usuario = 'cmedina') AND NOT EXISTS (SELECT 1 FROM core.cobranza b WHERE b.rendicion_id = r.id AND b.estado = 'VIGENTE') AND NOT EXISTS (SELECT 1 FROM core.cobranza b WHERE b.rendicion_id = r.id)");
+    sql("UPDATE core.rendicion_cobranza SET estado = 'RECIBIDA', efectivo_recibido = 0 WHERE estado = 'PENDIENTE' AND vendedor_id = (SELECT id FROM core.usuario WHERE usuario = 'cmedina')");
+    const y1 = await cobrar(7, 'YAPE'); // antes de abrir la caja, el mismo día
+    assert.equal((await api(ven, 'POST', '/cobranza/rendiciones', { efectivoEntregado: 0 })).s, 201, 'rendición pendiente solo de Yape');
+    const caja = await api(ven, 'POST', '/cajas/chica/abrir', { montoInicial: 0 });
+    const y2 = await cobrar(5, 'YAPE'), ef = await cobrar(9, 'EFECTIVO');
+    const vista = (await api(ven, 'GET', '/cajas/chica')).b.abierta;
+    assert.equal(vista.otros.filter((o) => o.pendiente).reduce((s, o) => s + o.monto, 0), 12);
+    const dia = (await api(adm, 'GET', '/cobranza/cierre')).b;
+    assert.ok(dia.cajasChicas.some((k) => k.codigo === caja.b.codigo && k.monto === 9 && k.estado === 'ABIERTA'), 'Cobranza muestra el efectivo de la caja chica');
+    const r = await api(ven, 'POST', `/cajas/chica/${caja.b.codigo}/cerrar`, { montoContado: 9 });
+    assert.equal(r.s, 200, JSON.stringify(r.b));
+    assert.deepEqual([r.b.otrosMedios.porMedio, r.b.quedaPorRendir, enYape()], [{ YAPE: 12 }, 0, 12], 'los dos Yape entraron a su cuenta una sola vez');
+    assert.equal((await api(ven, 'POST', '/cobranza/rendiciones', { efectivoEntregado: 0 })).s, 422, 'ya no queda nada por rendir');
+    const liq = (await api(ven, 'GET', '/cajas/chica')).b.historial.find((x) => x.codigo === caja.b.codigo);
+    assert.deepEqual(liq.otros.map((o) => o.codigo).sort(), [y1, y2].sort(), 'la liquidación lista los Yape que cerró');
+    // Efectivo cobrado sin caja abierta: no lo cierra la siguiente caja, se rinde contándolo.
+    const suelto = await cobrar(4, 'EFECTIVO');
+    const otra = await api(ven, 'POST', '/cajas/chica/abrir', { montoInicial: 0 });
+    const r2 = await api(ven, 'POST', `/cajas/chica/${otra.b.codigo}/cerrar`, { montoContado: 0 });
+    assert.deepEqual([r2.b.otrosMedios.total, r2.b.quedaPorRendir, enYape()], [0, 4, 12]);
+    // Anular un Yape ya cerrado lo saca de su cuenta.
+    assert.equal((await api(adm, 'POST', `/cobranza/recibos/${y2}/anular`, { motivo: 'Cobro de prueba anulado' })).s, 200);
+    assert.equal(enYape(), 7);
+    for (const n of [suelto, ef]) assert.equal((await api(adm, 'POST', `/cobranza/recibos/${n}/anular`, { motivo: 'Cobro de prueba anulado' })).s, 200);
+  } finally { sql(`UPDATE core.medio_pago SET cuenta_caja = ${antes ? `'${antes}'` : 'NULL'} WHERE codigo = 'YAPE'`); }
+});
+
 after(() => sql(`UPDATE core.medio_pago SET cuenta_caja = ${previo ? `'${previo}'` : 'NULL'} WHERE codigo = 'EFECTIVO'`));
 
 test('cobro en tienda con caja chica abierta: el efectivo entra a la caja (no a la rendición), el Yape no; gasto, cierre y anulación', async () => {

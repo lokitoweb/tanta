@@ -153,6 +153,44 @@ export async function resumenDia(fecha: string, vendedorId?: string) {
 }
 
 /**
+ * Cierre de caja chica: Yape, transferencias y demás cobros de su dueño desde el día en que la abrió entran a su cuenta de caja
+ * grande como una rendición ya recibida (sin rendir aparte). Quedan fuera, por rendir como siempre: el efectivo cobrado sin caja
+ * abierta (alguien debe contarlo), lo que ya está en una rendición pendiente con efectivo y los medios sin cuenta asignada.
+ */
+export async function cerrarOtrosMedios(c: Cliente, d: { aperturaId: string; codigo: string; vendedorId: string; usuarioId: string }) {
+  // Primero las rendiciones pendientes: si caja está recibiendo una en este momento, se espera y no se cuenta dos veces.
+  const pend = (await c.query<{ id: string; fecha: string }>(`SELECT id, fecha::text FROM core.rendicion_cobranza
+    WHERE vendedor_id = $1 AND estado = 'PENDIENTE' AND efectivo_esperado = 0 AND efectivo_entregado = 0 ORDER BY id FOR UPDATE`, [d.vendedorId])).rows;
+  const cobros = (await c.query<{ id: string; medio: string; monto: string; fecha: string; cuenta: string; nombre: string }>(`
+    SELECT b.id, b.medio, b.monto, (b.creado_en AT TIME ZONE 'America/Lima')::date::text fecha, m.cuenta_caja cuenta, m.nombre
+    FROM core.cobranza b JOIN core.medio_pago m ON m.codigo = b.medio AND NOT m.caja_chica JOIN core.cuenta_caja k ON k.codigo = m.cuenta_caja AND k.activo
+    WHERE b.registrado_por = $1 AND b.estado = 'VIGENTE' AND b.apertura_id IS NULL AND (b.rendicion_id IS NULL OR b.rendicion_id = ANY($2::uuid[]))
+      AND (b.creado_en AT TIME ZONE 'America/Lima')::date >= (SELECT (abierta_en AT TIME ZONE 'America/Lima')::date FROM core.caja_apertura WHERE id = $3)
+    ORDER BY b.id FOR UPDATE OF b`, [d.vendedorId, pend.map((x) => x.id), d.aperturaId])).rows;
+  const vendedor = (await c.query<{ nombre: string }>('SELECT nombre FROM core.usuario WHERE id = $1', [d.vendedorId])).rows[0].nombre;
+  for (const fecha of [...new Set(cobros.map((x) => x.fecha))].sort()) {
+    const delDia = cobros.filter((x) => x.fecha === fecha), s = sumarPorMedio(delDia), ids = delDia.map((x) => x.id);
+    const previa = pend.find((x) => x.fecha === fecha)?.id;
+    const datos = [JSON.stringify(s.porMedio), s.total.toFixed(2), `Cierre de la caja chica ${d.codigo}`, d.usuarioId, d.aperturaId];
+    const id = previa
+      ? (await c.query<{ id: string }>(`UPDATE core.rendicion_cobranza SET esperado = $1, total = $2, nota_caja = $3, recibido_por = $4, apertura_id = $5, estado = 'RECIBIDA',
+          efectivo_recibido = 0, recibido_en = now(), actualizado_en = now() WHERE id = $6 RETURNING id`, [...datos, previa])).rows[0].id
+      : (await c.query<{ id: string }>(`INSERT INTO core.rendicion_cobranza (esperado, total, nota_caja, recibido_por, apertura_id, vendedor_id, fecha, efectivo_esperado, efectivo_entregado, efectivo_recibido, estado, recibido_en)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,0,0,0,'RECIBIDA',now()) RETURNING id`, [...datos, d.vendedorId, fecha])).rows[0].id;
+    // Un cobro de la rendición previa que no entró (medio sin cuenta) vuelve a quedar por rendir.
+    if (previa) await c.query("UPDATE core.cobranza SET rendicion_id = NULL WHERE rendicion_id = $1 AND estado = 'VIGENTE' AND NOT (id = ANY($2::uuid[]))", [id, ids]);
+    await c.query('UPDATE core.cobranza SET rendicion_id = $1 WHERE id = ANY($2::uuid[])', [id, ids]);
+    for (const [medio, monto] of Object.entries(s.porMedio)) {
+      const m = delDia.find((x) => x.medio === medio)!;
+      await moverCaja(c, { cuenta: m.cuenta, monto, tipo: 'RENDICION', concepto: `Cierre de la caja chica ${d.codigo} · ${vendedor} del ${fecha} · ${m.nombre.toLowerCase()}`, referencia: d.codigo, origenId: id, usuarioId: d.usuarioId });
+    }
+  }
+  const queda = (await c.query<{ m: string }>(`SELECT coalesce(sum(b.monto), 0) m FROM core.cobranza b WHERE b.registrado_por = $1 AND ${POR_RENDIR}`, [d.vendedorId])).rows[0].m;
+  const { porMedio, total } = sumarPorMedio(cobros);
+  return { otrosMedios: { porMedio, total }, quedaPorRendir: Number(num(queda).toFixed(2)) };
+}
+
+/**
  * Anula cobros dentro de la transacción `c`: la deuda vuelve al documento, el cobro queda ANULADO con su motivo
  * y, según dónde esté el dinero:
  *  - sin rendir o en una rendición pendiente: la rendición se recalcula (el vendedor ya no lo debe entregar);
@@ -495,6 +533,11 @@ export async function rutasCobranza(app: FastifyInstance) {
       GROUP BY b.medio, u.nombre ORDER BY b.medio, u.nombre`, [fecha]);
     const lineas = filas.map((f) => ({ medio: f.medio, vendedor: f.vendedor, pagos: num(f.pagos), monto: num(f.monto) }));
     const porMedio = Object.entries(lineas.reduce<Record<string, number>>((a, l) => ({ ...a, [l.medio]: (a[l.medio] ?? 0) + l.monto }), {})).map(([medio, monto]) => ({ medio, monto }));
+    // Efectivo del día que entró a una caja chica: no se rinde, pasa a caja grande al cerrarla. Y quién tiene su caja abierta (al cerrarla se cierra todo).
+    const enCaja = await q<Record<string, string>>(`SELECT a.codigo, a.estado, a.abierta_por vendedor_id, u.nombre vendedor, count(*) pagos, sum(b.monto) monto
+      FROM core.cobranza b JOIN core.caja_apertura a ON a.id = b.apertura_id JOIN core.usuario u ON u.id = a.abierta_por
+      WHERE b.estado = 'VIGENTE' AND (b.creado_en AT TIME ZONE 'America/Lima')::date = $1::date GROUP BY a.id, u.nombre ORDER BY u.nombre, a.codigo`, [fecha]);
+    const abiertas = await q<{ id: string }>(`SELECT abierta_por id FROM core.caja_apertura WHERE estado = 'ABIERTA' AND (abierta_en AT TIME ZONE 'America/Lima')::date <= $1::date`, [fecha]);
     // Días anteriores (30) con cobros que caja aún no recibe: no se pierden aunque no se rindan a tiempo.
     const pendientes = await q<Record<string, string>>(`
       SELECT d.fecha::text, d.registrado_por vendedor_id, coalesce(u.nombre, '—') vendedor, d.total, CASE WHEN d.sin_rendir > 0 THEN NULL ELSE 'PENDIENTE' END estado
@@ -512,7 +555,8 @@ export async function rutasCobranza(app: FastifyInstance) {
     const gastos = salidas.map((g) => ({ origen: g.origen, codigo: g.codigo, concepto: g.concepto, tipo: g.tipo, medio: g.medio, monto: num(g.monto) }));
     const totalIngresos = lineas.reduce((s, l) => s + l.monto, 0), totalGastos = gastos.reduce((s, g) => s + g.monto, 0);
     const gastosPorMedio = Object.entries(gastos.reduce<Record<string, number>>((a, g) => ({ ...a, [g.medio]: (a[g.medio] ?? 0) + g.monto }), {})).map(([medio, monto]) => ({ medio, monto }));
-    return { fecha, total: totalIngresos, porMedio, lineas, vendedores: await resumenDia(fecha),
+    return { fecha, total: totalIngresos, porMedio, lineas, vendedores: await resumenDia(fecha), conCajaAbierta: abiertas.map((x) => x.id),
+      cajasChicas: enCaja.map((x) => ({ codigo: x.codigo, estado: x.estado, vendedorId: x.vendedor_id, vendedor: x.vendedor, pagos: num(x.pagos), monto: num(x.monto) })),
       liquidacion: { ingresos: porMedio, gastos: gastosPorMedio, detalleGastos: gastos, totalIngresos, totalGastos, neto: Number((totalIngresos - totalGastos).toFixed(2)) },
       pendientes: pendientes.map((x) => ({ fecha: x.fecha, vendedorId: x.vendedor_id, vendedor: x.vendedor, total: num(x.total), estado: x.estado ?? 'SIN_RENDIR' })) };
   });
