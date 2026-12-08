@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 import '../core/api.dart';
+import '../core/catalogos.dart' show comprobantesVenta;
 import '../core/cola.dart';
 import '../core/comprobante.dart';
 import '../core/tema.dart';
@@ -510,6 +511,17 @@ class _PedidosState extends State<Pedidos> {
     );
   }
 
+  /// Comprobante del pedido (igual que en la web): lo que pidió el cliente y, si es factura, si ya se subió el PDF de SUNAT.
+  Widget? _comprobante(Map<String, dynamic> p) {
+    if (p['factura'] is Map) return Insignia('Factura · subida ${(p['factura'] as Map)['numero']}', tono: Tono.ok);
+    final codigo = p['comprobanteTipo'];
+    if (codigo == null) return null; // pedido guardado sin conexión
+    final t = comprobantesVenta().where((x) => x['codigo'] == codigo).firstOrNull;
+    final esFactura = t == null ? codigo == 'FACTURA' : t['requiereRuc'] == true;
+    if (esFactura && p['estado'] != 'CANCELADO' && p['estado'] != 'RECHAZADO') return const Insignia('Factura · por subir', tono: Tono.warn);
+    return Insignia('${t?['nombre'] ?? (p['comprobante'] is Map ? (p['comprobante'] as Map)['nombre'] : codigo)}');
+  }
+
   Widget _tarjeta(Map<String, dynamic> p) {
     final estado = '${p['estado']}';
     final items = _items(p);
@@ -518,6 +530,7 @@ class _PedidosState extends State<Pedidos> {
     final porCobrar = p['porCobrar'] == null ? 0.0 : _n(p['porCobrar']);
     final codigo = '${p['codigo']}';
     final marcado = _marcados.contains(codigo);
+    final comprobante = _comprobante(p);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Pulsable(
@@ -546,6 +559,7 @@ class _PedidosState extends State<Pedidos> {
             if (items.isNotEmpty)
               Text('${items.take(2).map((i) => '${_cantidad(i)} ${i['producto']}').join(', ')}${items.length > 2 ? ' +${items.length - 2}' : ''}',
                   maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+            if (comprobante != null) Padding(padding: const EdgeInsets.only(top: 6), child: comprobante),
             const SizedBox(height: 6),
             Row(children: [
               Text(dinero(_n(p['total'])), style: estiloDisplay.copyWith(fontSize: 16)),

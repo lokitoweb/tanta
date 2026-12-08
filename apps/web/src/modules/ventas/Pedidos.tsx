@@ -26,6 +26,7 @@ interface Pedido { id: string; codigo: string; clienteId: string; cliente: strin
   comprobanteTipo?: string; comprobante?: { nombre: string; numero: string } | null;
   /** Pedido de stock: pan ya producido (venta de stock u oferta); no pasa por producción y se cobra aparte. */
   esOferta?: boolean; factura?: Factura | null }
+const ANULADOS = ['CANCELADO', 'RECHAZADO'];
 // Estados desde los que se puede cancelar (máquina de estados de la API).
 const CANCELABLES = ['REGISTRADO', 'CONFIRMADO', 'EN_PRODUCCION', 'LISTO'];
 
@@ -54,6 +55,7 @@ export function Pedidos() {
   const pedidos = lista ?? [];
   const [q, setQ] = useState('');
   const [estado, setEstado] = useState('todos');
+  const [comp, setComp] = useState('todos');
   const [nuevo, setNuevo] = useState(false);
   const [sel, setSel] = useState<Pedido | null>(null);
   // Despacho: solo el descuento autorizado; el pago real se registra al entregar.
@@ -71,6 +73,14 @@ export function Pedidos() {
   const [motivoVarios, setMotivoVarios] = useState<string | null>(null);
   const { comprobantesVenta } = useCatalogos();
   const nombreComprobante = (c?: string) => comprobantesVenta.find((t) => t.codigo === c)?.nombre ?? c ?? '';
+  /** Comprobante del pedido: lo que pidió el cliente y, si es factura, si ya se subió el PDF de SUNAT. Un pedido anulado no queda pendiente. */
+  const comprobanteDe = (p: Pedido): { texto: string; tono: 'neutral' | 'warn' | 'ok' } => {
+    if (p.factura) return { texto: 'Factura · subida', tono: 'ok' };
+    const t = comprobantesVenta.find((x) => x.codigo === p.comprobanteTipo);
+    const esFactura = t?.requiereRuc ?? p.comprobanteTipo === 'FACTURA'; // el catálogo solo trae los tipos activos
+    if (esFactura && !ANULADOS.includes(p.estado)) return { texto: 'Factura · por subir', tono: 'warn' };
+    return { texto: t?.nombre ?? p.comprobante?.nombre ?? p.comprobanteTipo ?? '—', tono: 'neutral' };
+  };
 
   // RN-36: aprobaciones de descuento del vendedor (la vigente de mayor % se usa al despachar).
   const [aprobaciones, setAprobaciones] = useState<Aprobacion[]>([]);
@@ -83,8 +93,12 @@ export function Pedidos() {
   const cargar = () => api<Pedido[]>('/pedidos').then((p) => { setLista(p); setCargaError(null); }).catch((e) => setCargaError(e.message));
   useEffect(() => { void cargar(); }, []);
 
-  const filas = useMemo(() => pedidos.filter((p) => (estado === 'todos' || p.estado === estado)
-    && `${p.cliente} ${p.codigo}`.toLowerCase().includes(q.toLowerCase())), [pedidos, q, estado]);
+  const porBusqueda = useMemo(() => pedidos.filter((p) => (estado === 'todos' || p.estado === estado)
+    && `${p.cliente} ${p.codigo} ${p.factura?.numero ?? ''}`.toLowerCase().includes(q.toLowerCase())), [pedidos, q, estado]);
+  // Filtro por comprobante: las cantidades siguen al estado y la búsqueda; los anulados solo salen en «Todos».
+  const conComprobante = (c: string) => porBusqueda.filter((p) => !ANULADOS.includes(p.estado) && comprobanteDe(p).texto === c);
+  const tiposComp = [...new Set(['Factura · por subir', 'Factura · subida', ...pedidos.filter((p) => !ANULADOS.includes(p.estado)).map((p) => comprobanteDe(p).texto).sort().reverse()])];
+  const filas = comp === 'todos' ? porBusqueda : conComprobante(comp);
   const porEstado = (e: string) => pedidos.filter((p) => p.estado === e).length;
 
   const accion = async (fn: () => Promise<string>) => {
@@ -155,7 +169,7 @@ export function Pedidos() {
     <>
       <Encabezado titulo="Pedidos" descripcion="Del registro del cliente al despacho · cada cambio queda auditado"
         acciones={<>
-          <Boton icono="download" onClick={() => exportarExcel('pedidos', filas.map(({ items, ...p }) => ({ ...p, productos: items.map((i) => `${cantidadTxt(i)} ${i.producto}`).join(', ') })))}>Excel</Boton>
+          <Boton icono="download" onClick={() => exportarExcel('pedidos', filas.map(({ items, comprobanteTipo, ...p }) => ({ ...p, comprobante: comprobanteDe({ ...p, items, comprobanteTipo }).texto, numeroComprobante: p.comprobante?.numero ?? '', factura: p.factura?.numero ?? '', productos: items.map((i) => `${cantidadTxt(i)} ${i.producto}`).join(', ') })))}>Excel</Boton>
           <Boton icono="report" onClick={exportarPdf}>PDF</Boton>
           {puede('ventas.stock') && <Boton icono="box" onClick={() => setVentaStock(true)}>Venta de stock</Boton>}
           {puede('pedidos.crear') && <Boton variant="primary" icono="plus" onClick={() => setNuevo(true)}>Registrar pedido</Boton>}
@@ -178,6 +192,12 @@ export function Pedidos() {
             {Object.entries(ESTADOS).map(([k, v]) => (
               <button key={k} className={`chipfilter ${estado === k ? 'is-active' : ''}`} onClick={() => setEstado(k)}>{v.label} <b>{porEstado(k)}</b></button>))}
           </div>
+          <div className="chips" role="group" aria-label="Filtrar por comprobante">
+            <span className="t-muted">Comprobante:</span>
+            <button className={`chipfilter ${comp === 'todos' ? 'is-active' : ''}`} onClick={() => setComp('todos')}>Todos</button>
+            {tiposComp.map((c) => (
+              <button key={c} className={`chipfilter ${comp === c ? 'is-active' : ''}`} onClick={() => setComp(c)}>{c} <b>{conComprobante(c).length}</b></button>))}
+          </div>
         </div>
         {gestiona && marcados.size > 0 && (
           <div className="toolbar toolbar--seleccion" role="region" aria-label="Pedidos seleccionados">
@@ -194,21 +214,22 @@ export function Pedidos() {
           </div>
         )}
         {cargaError ? <Vacio titulo="No se pudo cargar" detalle={cargaError} onReintentar={() => { setCargaError(null); setLista(null); void cargar(); }} />
-          : lista === null ? <TablaEsqueleto columnas={6} />
+          : lista === null ? <TablaEsqueleto columnas={7} />
           : filas.length === 0 ? <Vacio titulo="Sin pedidos" detalle="No hay pedidos con este filtro." icono="clipboard" /> : (
           <div className="table-wrap"><table className="table">
             <thead><tr>{gestiona && <th className="col-check"><input type="checkbox" aria-label="Seleccionar todos los cancelables de esta página"
               checked={pagPedidos.visibles.some((p) => CANCELABLES.includes(p.estado)) && pagPedidos.visibles.filter((p) => CANCELABLES.includes(p.estado)).every((p) => marcados.has(p.codigo))}
               onChange={(e) => setMarcados((m) => { const n = new Set(m); for (const p of pagPedidos.visibles) if (CANCELABLES.includes(p.estado)) { if (e.target.checked) n.add(p.codigo); else n.delete(p.codigo); } return n; })} /></th>}
-              <th>Pedido</th><th>Cliente</th><th>Productos</th><th>Entrega</th><th className="t-right">Total</th><th className="t-right">Estado</th></tr></thead>
+              <th>Pedido</th><th>Cliente</th><th>Productos</th><th>Entrega</th><th>Comprobante</th><th className="t-right">Total</th><th className="t-right">Estado</th></tr></thead>
             <tbody>{pagPedidos.visibles.map((p) => (
               <tr key={p.id} className={`is-clickable${marcados.has(p.codigo) ? ' is-selected' : ''}`} onClick={() => { setPago({ descuento: '0' }); setMotivo(null); setEntrega(null); setAdelanto(null); setSel(p); }}>
                 {gestiona && <td className="col-check" onClick={(e) => e.stopPropagation()}>
                   {CANCELABLES.includes(p.estado) && <input type="checkbox" aria-label={`Seleccionar ${p.codigo}`} checked={marcados.has(p.codigo)} onChange={() => marcar(p.codigo)} />}</td>}
-                <td><strong className="mono">{p.codigo}</strong>{p.esOferta && <> <Insignia tono="ok">Stock</Insignia></>}{p.factura && <> <Insignia tono="info">Factura</Insignia></>}{p.venta && <div className="t-muted mono">{p.venta}</div>}</td>
+                <td><strong className="mono">{p.codigo}</strong>{p.esOferta && <> <Insignia tono="ok">Stock</Insignia></>}{p.venta && <div className="t-muted mono">{p.venta}</div>}</td>
                 <td>{p.cliente}</td>
                 <td className="t-muted">{p.items.slice(0, 2).map((i) => `${num(i.cantidad)} ${i.producto}`).join(', ')}{p.items.length > 2 ? ` +${p.items.length - 2}` : ''}</td>
                 <td>{p.fecha_entrega}{p.hora_entrega ? ` · ${p.hora_entrega}` : ''}{p.turnoEntrega && <div className="t-muted">{p.turnoEntrega} · turno {p.turnoNombre?.toLowerCase()}</div>}</td>
+                <td><Insignia tono={comprobanteDe(p).tono}>{comprobanteDe(p).texto}</Insignia>{p.factura && <div className="t-muted mono">{p.factura.numero}</div>}</td>
                 <td className="t-right"><strong>{money(p.total)}</strong></td>
                 <td className="t-right"><Insignia tono={ESTADOS[p.estado]?.tono ?? 'neutral'} punto>{ESTADOS[p.estado]?.label ?? p.estado}</Insignia>
                   {p.observacion && ['REGISTRADO', 'CONFIRMADO'].includes(p.estado) && <div><Insignia tono="warn">Observado</Insignia></div>}

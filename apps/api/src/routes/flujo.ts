@@ -597,7 +597,12 @@ export async function rutasFlujo(app: FastifyInstance) {
                       FILTER (WHERE d.id IS NOT NULL), '[]') items
       FROM core.pedido p JOIN core.cliente cl ON cl.id = p.cliente_id LEFT JOIN core.pedido_detalle d ON d.pedido_id = p.id
       WHERE ($1::uuid IS NULL OR p.cliente_id = $1) AND ${pedidoVisible('p', 'cl', '$2')}
-      GROUP BY p.id ORDER BY p.creado_en DESC LIMIT 200`, [yo?.cliente_id ?? null, yo?.cliente_id ? null : vendedorDe(req.usuario!)]);
+        -- Los 200 últimos y, por antiguos que sean, los que aún esperan la factura de SUNAT (filtro «Factura · por subir»).
+        AND (p.id IN (SELECT p2.id FROM core.pedido p2 JOIN core.cliente c2 ON c2.id = p2.cliente_id
+                      WHERE ($1::uuid IS NULL OR p2.cliente_id = $1) AND ${pedidoVisible('p2', 'c2', '$2')} ORDER BY p2.creado_en DESC LIMIT 200)
+          OR (p.factura_id IS NULL AND p.estado NOT IN ('CANCELADO', 'RECHAZADO')
+              AND p.comprobante_tipo IN (SELECT codigo FROM core.tipo_comprobante_venta WHERE requiere_ruc)))
+      GROUP BY p.id ORDER BY p.creado_en DESC`, [yo?.cliente_id ?? null, yo?.cliente_id ? null : vendedorDe(req.usuario!)]);
     return filas.map((f) => ({ ...f, total: num(f.total), porCobrar: f.porCobrar === null ? null : num(f.porCobrar), pagado: num(f.pagado), items: (f.items as unknown as Array<Record<string, unknown>>).map((i) => ({ ...i, cantidad: num(i.cantidad), precio: num(i.precio), despachado: num(i.despachado as string),
       cantidadPresentacion: i.cantidadPresentacion === null ? null : num(i.cantidadPresentacion as string), precioLista: i.precioLista == null ? null : num(i.precioLista as string) })) }));
   });
