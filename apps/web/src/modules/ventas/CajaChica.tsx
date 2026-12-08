@@ -8,8 +8,8 @@ import { useMediosCobro } from './LineasPago';
 interface Apertura {
   codigo: string; estado: 'ABIERTA' | 'CERRADA'; montoInicial: number; cobrado: number; pagado: number; saldo: number; abiertaEn: string; abiertaPor: string;
   cerradaEn: string | null; cerradaPor: string | null; montoContado: number | null; observacion: string | null;
-  /** Movimientos: INGRESO = cobro en tienda (proveedor = cliente); EGRESO = pago a proveedor o gasto. */
-  pagos: Array<{ tipo: 'INGRESO' | 'EGRESO'; codigo: string; compra: string | null; proveedor: string; monto: number; fecha: string; estado: string; medio: string }>;
+  /** Movimientos: INGRESO = cobro en tienda (proveedor = cliente); EGRESO = pago a proveedor o gasto; EGRESO_CUENTA = gasto por Yape u otro medio: no sale del cajón. */
+  pagos: Array<{ tipo: 'INGRESO' | 'EGRESO' | 'EGRESO_CUENTA'; codigo: string; compra: string | null; proveedor: string; monto: number; fecha: string; estado: string; medio: string }>;
   /** Yape, transferencias… de la misma persona con la caja abierta: no entran al cajón; pasan a su cuenta al cerrar la caja. */
   otros?: Array<{ codigo: string; cliente: string; medio: string; monto: number; pendiente: boolean }>;
 }
@@ -35,7 +35,7 @@ export function CajaChica() {
   const a = datos?.abierta;
   const [liq, setLiq] = useState<Apertura | null>(null);
   const { nombre: nombreMedio } = useMediosCobro();
-  const vigentes = (x: Apertura, t: 'INGRESO' | 'EGRESO') => x.pagos.filter((p) => p.tipo === t && p.estado === 'VIGENTE');
+  const vigentes = (x: Apertura, t: 'INGRESO' | 'EGRESO' | 'EGRESO_CUENTA') => x.pagos.filter((p) => p.tipo === t && p.estado === 'VIGENTE');
 
   // Lo que se cerrará junto con el efectivo, por medio de pago.
   const porCerrar = Object.entries((a?.otros ?? []).filter((o) => o.pendiente).reduce<Record<string, number>>((m, o) => ({ ...m, [o.medio]: (m[o.medio] ?? 0) + o.monto }), {}));
@@ -49,6 +49,7 @@ export function CajaChica() {
         secciones={[
           { titulo: 'Ingresos: cobros en tienda', filas: vigentes(liq, 'INGRESO').map((p) => [`${p.codigo} · ${p.proveedor}`, p.monto]), total: 'Total cobrado' },
           { titulo: 'Egresos: gastos y pagos', filas: vigentes(liq, 'EGRESO').map((p) => [`${p.codigo} · ${p.proveedor}${p.compra ? ` (${p.compra})` : ''}`, p.monto]), total: 'Total egresos' },
+          ...(vigentes(liq, 'EGRESO_CUENTA').length ? [{ titulo: 'Gastos pagados por Yape y otros medios (no salen del efectivo)', filas: vigentes(liq, 'EGRESO_CUENTA').map((p) => [`${p.codigo} · ${p.proveedor} · ${nombreMedio(p.medio)}`, p.monto] as [string, number]), total: 'Total por otros medios' }] : []),
           ...(liq.otros?.length ? [{ titulo: 'Yape y otros medios (pasan a su cuenta al cerrar la caja)', filas: liq.otros.map((o) => [`${o.codigo} · ${o.cliente} · ${nombreMedio(o.medio)}`, o.monto] as [string, number]), total: 'Total otros medios' }] : []),
         ]}
         resumen={[['Fondo inicial', liq.montoInicial], ['(+) Cobros en tienda', liq.cobrado], ['(−) Gastos y pagos', liq.pagado], ['Saldo esperado', liq.saldo, true],
@@ -68,7 +69,7 @@ export function CajaChica() {
             <Boton icono="report" onClick={() => setLiq(a)}>Liquidación</Boton></div>
           <div className="table-wrap"><table className="table table--compacta">
             <thead><tr><th>Fecha</th><th>Documento</th><th>Detalle</th><th className="t-right">Entra</th><th className="t-right">Sale</th></tr></thead>
-            <tbody>{a.pagos.map((p, i) => <tr key={i} className={p.estado !== 'VIGENTE' ? 't-muted' : ''}><td>{fecha(p.fecha)}</td><td>{p.codigo}{p.estado !== 'VIGENTE' && ' (anulado)'}</td><td>{p.proveedor}{p.compra ? ` · ${p.compra}` : ''}</td>
+            <tbody>{a.pagos.map((p, i) => <tr key={i} className={p.estado !== 'VIGENTE' ? 't-muted' : ''}><td>{fecha(p.fecha)}</td><td>{p.codigo}{p.estado !== 'VIGENTE' && ' (anulado)'}</td><td>{p.proveedor}{p.compra ? ` · ${p.compra}` : ''}{p.tipo === 'EGRESO_CUENTA' && <div className="t-muted">{money(p.monto)} por {nombreMedio(p.medio).toLowerCase()}: no sale del efectivo</div>}</td>
               <td className="t-right">{p.tipo === 'INGRESO' ? money(p.monto) : ''}</td><td className="t-right">{p.tipo === 'EGRESO' ? money(p.monto) : ''}</td></tr>)}</tbody>
           </table></div>
         </Tarjeta>}

@@ -72,7 +72,8 @@ export async function rutasPagos(app: FastifyInstance) {
                SELECT 'EGRESO' tipo, p.codigo, k.codigo compra, pr.razon_social proveedor, p.monto, p.fecha_pago fecha, p.estado, p.medio_pago medio
                FROM core.pago_compra p JOIN core.compra k ON k.id = p.compra_id JOIN core.proveedor pr ON pr.id = k.proveedor_id WHERE p.apertura_id = a.id
                UNION ALL
-               SELECT 'EGRESO', g.codigo, NULL, g.concepto, g.monto, g.creado_en, g.estado, g.medio_pago FROM core.pago_costo g WHERE g.apertura_id = a.id
+               -- El gasto por Yape o transferencia sale de su cuenta de caja grande: se lista, pero no es salida del cajón (como core.saldo_caja).
+               SELECT CASE WHEN g.cuenta_caja IS NULL THEN 'EGRESO' ELSE 'EGRESO_CUENTA' END, g.codigo, NULL, g.concepto, g.monto, g.creado_en, g.estado, g.medio_pago FROM core.pago_costo g WHERE g.apertura_id = a.id
                UNION ALL
                -- Ingresos: cobros en tienda (un recibo puede repartirse en varios documentos: se agrupa).
                SELECT 'INGRESO', coalesce(r.numero, 'Cobro'), NULL, cl.nombre, sum(b.monto), min(b.creado_en), b.estado, b.medio

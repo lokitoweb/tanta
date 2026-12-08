@@ -743,6 +743,7 @@ class _CajaChicaState extends State<CajaChica> {
       datos: [('Caja', '${a['codigo']}'), ('Responsable', '${a['abiertaPor']}'), ('Abierta', _f(a['abiertaEn'])),
         ('Cerrada', a['cerradaEn'] == null ? 'Abierta (vista previa)' : '${_f(a['cerradaEn'])} · ${a['cerradaPor']}')],
       secciones: [('Ingresos: cobros en tienda', de('INGRESO'), 'Total cobrado'), ('Egresos: gastos y pagos', de('EGRESO'), 'Total egresos'),
+        if (de('EGRESO_CUENTA').isNotEmpty) ('Gastos pagados por Yape y otros medios (no salen del efectivo)', de('EGRESO_CUENTA'), 'Total por otros medios'),
         // Yape, transferencias…: no entran al cajón; pasan a su cuenta al cerrar la caja.
         if (((a['otros'] as List?) ?? const []).isNotEmpty) ('Yape y otros medios (pasan a su cuenta al cerrar la caja)',
           [for (final o in ((a['otros'] as List?) ?? const []).cast<Map<String, dynamic>>()) ('${o['codigo']} · ${o['cliente']} · ${medioPago('${o['medio']}')?['nombre'] ?? o['medio']}', _m(o['monto']))], 'Total otros medios')],
@@ -788,9 +789,10 @@ class _CajaChicaState extends State<CajaChica> {
             for (final p in ((a['pagos'] as List?) ?? const []).cast<Map<String, dynamic>>())
               ListTile(dense: true, contentPadding: EdgeInsets.zero,
                   title: Text(p['compra'] == null ? '${p['proveedor']}' : '${p['proveedor']} · ${p['compra']}'),
-                  subtitle: Text('${p['tipo'] == 'INGRESO' ? 'cobro ${p['codigo']}' : '${p['codigo']}'}${p['estado'] == 'VIGENTE' ? '' : ' · anulado'}'),
-                  trailing: Text('${p['tipo'] == 'INGRESO' ? '+' : '−'} ${dinero(_m(p['monto']))}',
-                      style: TextStyle(fontWeight: FontWeight.w600, color: p['estado'] != 'VIGENTE' ? TantaColors.textMuted : p['tipo'] == 'INGRESO' ? TantaColors.stateOk : null))),
+                  subtitle: Text('${p['tipo'] == 'INGRESO' ? 'cobro ${p['codigo']}' : '${p['codigo']}'}${p['estado'] == 'VIGENTE' ? '' : ' · anulado'}'
+                      '${p['tipo'] == 'EGRESO_CUENTA' ? ' · por ${'${medioPago('${p['medio']}')?['nombre'] ?? p['medio']}'.toLowerCase()}: no sale del efectivo' : ''}'),
+                  trailing: Text('${p['tipo'] == 'INGRESO' ? '+ ' : p['tipo'] == 'EGRESO' ? '− ' : ''}${dinero(_m(p['monto']))}',
+                      style: TextStyle(fontWeight: FontWeight.w600, color: p['estado'] != 'VIGENTE' || p['tipo'] == 'EGRESO_CUENTA' ? TantaColors.textMuted : p['tipo'] == 'INGRESO' ? TantaColors.stateOk : null))),
             const Divider(height: 28),
             Text('Cerrar caja', style: Theme.of(context).textTheme.titleMedium),
             const Padding(padding: EdgeInsets.only(top: 4, bottom: 8),

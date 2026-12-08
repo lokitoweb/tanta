@@ -60,7 +60,7 @@ test('gasto con Yape: pide n.° de operación, sale de su cuenta y no del efecti
     assert.equal(y.s, 201, JSON.stringify(y.b));
     const vista = (await api(ven, 'GET', '/cajas/chica')).b.abierta;
     assert.equal(vista.saldo, 15, 'el efectivo solo baja por el gasto en efectivo');
-    assert.ok(vista.pagos.some((p) => p.medio === 'YAPE' && p.monto === 30), 'el gasto con Yape queda en la liquidación del día');
+    assert.ok(vista.pagos.some((p) => p.medio === 'YAPE' && p.monto === 30 && p.tipo === 'EGRESO_CUENTA'), 'el gasto con Yape queda en la liquidación del día');
     assert.equal(Number(sql(`SELECT core.saldo_cuenta('${CTA}')`)), 270, 'sale de la cuenta del Yape');
     assert.equal((await gasto(1, 'CREDITO')).s, 422, 'crédito no paga gastos');
   } finally {
