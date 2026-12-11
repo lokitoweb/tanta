@@ -437,6 +437,9 @@ class Api {
   Future<Map<String, dynamic>> cambiarEstadoPedido(String codigo, String estado, {String motivo = '', String? claveIdempotencia}) async =>
       await _enviar('PATCH', '/pedidos/$codigo/estado', {'estado': estado, 'motivo': motivo, 'observaciones': motivo}, claveIdempotencia: claveIdempotencia) as Map<String, dynamic>;
 
+  /// El cliente pidió nota de pedido y luego quiere factura (o al revés): solo cambia el tipo de comprobante.
+  Future<void> cambiarComprobantePedido(String codigo, String tipo) async => await _enviar('PATCH', '/pedidos/$codigo/comprobante', {'tipo': tipo});
+
   /// PED-07: el cliente cancela su pedido (solo antes de producción), con motivo.
   Future<void> cancelarPedido(String codigo, String motivo) async => await _post('/pedidos/$codigo/cancelar', {'motivo': motivo});
 

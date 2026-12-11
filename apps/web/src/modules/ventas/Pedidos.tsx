@@ -278,7 +278,14 @@ export function Pedidos() {
               </div>)}
             </div>}
             <p className="dialogo__nota">{sel.tipoEntrega === 'DELIVERY' ? `Entrega en: ${sel.direccion}` : 'Recojo en tienda'}{(sel as Pedido & { vehiculo?: string | null }).vehiculo ? ` · móvil ${(sel as Pedido & { vehiculo?: string | null }).vehiculo}` : ''}{sel.porCobrar != null ? ` · por cobrar ${money(sel.porCobrar)}` : pagadoTodo(sel) ? ' · Pagado' : (sel.pagado ?? 0) > 0.009 ? ` · pagado ${money(sel.pagado!)}, falta ${money(falta(sel))}` : ' · se cobra al entregar'}</p>
-            <p className="dialogo__nota">Comprobante: {sel.comprobante ? `${sel.comprobante.nombre} ${sel.comprobante.numero}` : `${nombreComprobante(sel.comprobanteTipo)} (se emite al despachar)`}</p>
+            <p className="dialogo__nota">Comprobante: {sel.comprobante ? `${sel.comprobante.nombre} ${sel.comprobante.numero}` : `${nombreComprobante(sel.comprobanteTipo)} (se emite al despachar)`}
+              {sel.comprobante && sel.comprobante.nombre !== nombreComprobante(sel.comprobanteTipo) && ` · ahora ${nombreComprobante(sel.comprobanteTipo).toLowerCase()}`}
+              {/* El cliente pidió un comprobante y luego quiere otro (nota de pedido → factura): solo cambia el tipo. */}
+              {gestiona && !ANULADOS.includes(sel.estado) && comprobantesVenta.filter((t) => t.codigo !== sel.comprobanteTipo && (t.requiereRuc || !sel.factura)).map((t) => (
+                <> · <button key={t.codigo} type="button" className="enlace" disabled={ocupado} onClick={() => void accion(async () => {
+                  await api(`/pedidos/${sel.codigo}/comprobante`, { method: 'PATCH', body: { tipo: t.codigo } });
+                  return `${sel.codigo} ahora es ${t.nombre.toLowerCase()}${t.requiereRuc && !sel.factura ? ': queda en «Factura · por subir»' : ''}`;
+                })}>Cambiar a {t.nombre.toLowerCase()}</button></>))}</p>
             {sel.estado === 'REGISTRADO' && <p className="dialogo__nota t-warn">Este pedido se confirma desde la app Tanta.</p>}
             {sel.esOferta && <p className="dialogo__nota">Venta de stock: pan ya producido y apartado; no pasa por producción.</p>}
             {COMPLETABLE.includes(sel.estado) && !sel.esOferta && <p className="dialogo__nota">Pasa a Listo solo al grabar la producción en la Hoja de producción.</p>}

@@ -396,6 +396,23 @@ class _PedidosState extends State<Pedidos> {
             child: Text('Pasa a Listo al grabar la producción en la Hoja de producción.', style: TextStyle(fontSize: 12.5, color: TantaColors.textMuted))),
         if (p['factura'] is Map) Padding(padding: const EdgeInsets.only(top: 8), child: OutlinedButton.icon(
             icon: const Icon(Icons.picture_as_pdf_outlined), label: Text('Factura SUNAT ${(p['factura'] as Map)['numero']}'), onPressed: () => _factura(p))),
+        // El cliente pidió nota de pedido y luego quiere factura (o al revés): solo cambia el tipo de comprobante.
+        if (gestiona && estado != 'CANCELADO' && estado != 'RECHAZADO' && p['pendiente'] != true)
+          for (final t in comprobantesVenta().where((t) => t['codigo'] != p['comprobanteTipo'] && (t['requiereRuc'] == true || p['factura'] is! Map)))
+            Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+              icon: const Icon(Icons.swap_horiz, size: 18), label: Text('Cambiar a ${'${t['nombre']}'.toLowerCase()}'),
+              onPressed: () async {
+                Navigator.pop(ctx);
+                try {
+                  await Api.instancia.cambiarComprobantePedido('${p['codigo']}', '${t['codigo']}');
+                  _aviso('${p['codigo']} ahora es ${'${t['nombre']}'.toLowerCase()}${t['requiereRuc'] == true && p['factura'] is! Map ? ': queda en «Factura · por subir»' : ''}');
+                  _cargar();
+                } on ApiException catch (e) {
+                  _aviso(e.mensaje, color: TantaColors.stateDanger);
+                } catch (_) {
+                  _aviso('Sin conexión: el comprobante no se cambió', color: TantaColors.stateDanger);
+                }
+              })),
         if (porCobrar == null && _n(p['pagado']) > 0.009) Padding(padding: const EdgeInsets.only(top: 4), child: Row(children: [
           const Expanded(child: Text('Pagado por adelantado', style: TextStyle(color: TantaColors.textMuted))),
           Text(_n(p['pagado']) >= _n(p['total']) - 0.009 ? 'Pagado' : '${dinero(_n(p['pagado']))} · falta ${dinero(_n(p['total']) - _n(p['pagado']))}',

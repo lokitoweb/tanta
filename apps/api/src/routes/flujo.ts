@@ -16,6 +16,7 @@ import { enCartera, pedidoVisible, vendedorDe } from '../cartera.js';
  * genera la OP con el requerimiento de insumos → (cierre de OP y venta en operaciones.ts).
  */
 
+const fallo = (status: number, mensaje: string) => Object.assign(new Error(mensaje), { status });
 const hoyLima = () => new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 10);
 
 export type Criterio = 'PROPORCIONAL' | 'LOTES_COMPLETOS';
@@ -823,6 +824,35 @@ export async function rutasFlujo(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     if (!(await clienteValido(id))) { void reply.code(404).send(error(404, 'NO_ENCONTRADO', 'El cliente no existe.')); return null; }
     return id;
+  });
+
+  /* ------------------------------------------- cambio de comprobante del pedido */
+  // Pedido del ing (11/12/2026): el cliente pidió nota de pedido y luego quiere factura (o al revés). Solo cambia el tipo:
+  // la factura se genera en SUNAT y se sube aquí. Factura exige cliente con RUC; ya subida, no se vuelve a nota de pedido.
+  app.patch('/pedidos/:codigo/comprobante', { preHandler: autenticar }, async (req, reply) => {
+    if (!exigir(req, reply, 'pedidos.gestionar')) return;
+    const { codigo } = req.params as { codigo: string };
+    const p = z.object({ tipo: z.string().trim().toUpperCase().min(1, 'Elige el comprobante.').max(20) }).safeParse(req.body);
+    if (!p.success) return reply.code(422).send(error(422, 'DATOS_INVALIDOS', p.error.issues[0]?.message ?? 'Elige el comprobante.'));
+    if (!(await enCartera(req.usuario!, 'pedido', codigo))) return reply.code(404).send(error(404, 'PEDIDO_NO_EXISTE', 'El pedido no existe.'));
+    const r = await tx(async (c) => {
+      const ped = (await c.query<{ id: string; estado: string; tipo: string; factura_id: string | null; doc_tipo: string; cliente: string }>(`SELECT p.id, p.estado, p.comprobante_tipo tipo, p.factura_id, cl.doc_tipo, p.cliente
+        FROM core.pedido p JOIN core.cliente cl ON cl.id = p.cliente_id WHERE p.codigo = $1 FOR UPDATE OF p`, [codigo])).rows[0];
+      if (!ped) throw fallo(404, 'El pedido no existe.');
+      if (['CANCELADO', 'RECHAZADO'].includes(ped.estado)) throw fallo(409, 'El pedido está anulado: ya no se cambia su comprobante.');
+      const t = (await c.query<{ codigo: string; nombre: string; requiere_ruc: boolean }>('SELECT codigo, nombre, requiere_ruc FROM core.tipo_comprobante_venta WHERE activo AND codigo = $1', [p.data.tipo])).rows[0];
+      if (!t) throw fallo(422, 'Ese tipo de comprobante no existe o está inactivo.');
+      if (t.codigo === ped.tipo) throw fallo(409, `El pedido ya es ${t.nombre.toLowerCase()}.`);
+      if (t.requiere_ruc && ped.doc_tipo !== 'RUC') throw fallo(422, `La ${t.nombre.toLowerCase()} requiere un cliente con RUC: actualiza el documento de ${ped.cliente} en su ficha (Maestros → Clientes).`);
+      if (ped.factura_id && !t.requiere_ruc) throw fallo(409, 'El pedido ya tiene su factura de SUNAT subida: no vuelve a nota de pedido.');
+      await c.query('UPDATE core.pedido SET comprobante_tipo = $2 WHERE id = $1', [ped.id, t.codigo]);
+      return { de: ped.tipo, a: t.codigo, nombre: t.nombre, factura: t.requiere_ruc && !ped.factura_id };
+    }).catch((e: Error & { status?: number }) => { if (!e.status) throw e; return e; });
+    if (r instanceof Error) return reply.code((r as Error & { status: number }).status).send(error((r as Error & { status: number }).status, 'COMPROBANTE_INVALIDO', r.message));
+    await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: 'PEDIDO_COMPROBANTE_CAMBIADO', entidad: 'pedido', entidadId: codigo, detalle: { de: r.de, a: r.a }, ip: req.ip });
+    // Quien sube las facturas se entera de que hay una nueva por generar.
+    if (r.factura) avisar([{ permiso: 'comprobantes.subir' }], { tipo: 'pedido', titulo: `${codigo}: factura por subir`, cuerpo: `El pedido pasó a ${r.nombre.toLowerCase()}: genérala en SUNAT y sube el PDF.`, ruta: '/ventas/pedidos' });
+    return { codigo, comprobanteTipo: r.a };
   });
 
   /* ------------------------------------------------- factura de SUNAT (PDF) */
