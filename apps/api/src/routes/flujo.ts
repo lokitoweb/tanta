@@ -5,7 +5,7 @@ import { q, tx, uno, num, type Cliente } from '../db.js';
 import { autenticar, exigir, error, proyectarCostos } from '../seguridad.js';
 import { auditar } from '../auditoria.js';
 import { emitirEvento, guardarPdf } from './sistema.js';
-import { avisar, notificar } from './notificaciones.js';
+import { avisar, notificar, resolver } from './notificaciones.js';
 
 import { presentacionesDe, congelarReceta } from './operaciones.js';
 import { preciosCliente, escalar } from '../precios.js';
@@ -851,7 +851,7 @@ export async function rutasFlujo(app: FastifyInstance) {
     if (r instanceof Error) return reply.code((r as Error & { status: number }).status).send(error((r as Error & { status: number }).status, 'COMPROBANTE_INVALIDO', r.message));
     await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: 'PEDIDO_COMPROBANTE_CAMBIADO', entidad: 'pedido', entidadId: codigo, detalle: { de: r.de, a: r.a }, ip: req.ip });
     // Quien sube las facturas se entera de que hay una nueva por generar.
-    if (r.factura) avisar([{ permiso: 'comprobantes.subir' }], { tipo: 'pedido', titulo: `${codigo}: factura por subir`, cuerpo: `El pedido pasó a ${r.nombre.toLowerCase()}: genérala en SUNAT y sube el PDF.`, ruta: '/ventas/pedidos' });
+    if (r.factura) avisar([{ permiso: 'comprobantes.subir' }], { tipo: 'pedido', ref: `factura:${codigo}`, titulo: `${codigo}: factura por subir`, cuerpo: `El pedido pasó a ${r.nombre.toLowerCase()}: genérala en SUNAT y sube el PDF.`, ruta: '/ventas/pedidos' });
     return { codigo, comprobanteTipo: r.a };
   });
 
@@ -870,6 +870,7 @@ export async function rutasFlujo(app: FastifyInstance) {
       await q('UPDATE core.pedido SET factura_id = $2, factura_numero = $3, factura_subida_en = now(), factura_subida_por = $4 WHERE id = $1', [ped.id, archivo, p.data.numero, req.usuario!.id]);
       await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: ped.factura_id ? 'FACTURA_REEMPLAZADA' : 'FACTURA_SUBIDA', entidad: 'pedido', entidadId: codigo,
         detalle: { numero: p.data.numero, anterior: ped.factura_id ?? undefined }, ip: req.ip });
+      resolver(`factura:${codigo}`);
       avisar([{ clienteId: ped.cliente_id }], { tipo: 'pedido', titulo: `Factura ${p.data.numero}`, cuerpo: `Ya puedes descargar la factura de tu pedido ${codigo}.`, ruta: `/pedidos/${codigo}` });
       void emitirEvento('pedido.factura', { codigo });
       return { codigo, factura: { numero: p.data.numero, url: `/pedidos/${codigo}/factura` } };
@@ -990,7 +991,7 @@ export async function rutasFlujo(app: FastifyInstance) {
       if (d.pedidoId) await c.query("UPDATE core.pedido SET estado = 'EN_PRODUCCION' WHERE id = $1 AND estado = 'CONFIRMADO'", [d.pedidoId]);
       return cod;
     });
-    avisar([{ permiso: 'requisiciones.atender' }], { tipo: 'requisicion', titulo: `Requisición de ${op}`, cuerpo: `Producción pide insumos para ${d.cantidad} unidades${req2.some((x) => x.falta > 0) ? ' · hay insumos que faltan' : ''}`, ruta: '/almacen/requisiciones' });
+    avisar([{ permiso: 'requisiciones.atender' }], { tipo: 'requisicion', ref: `requisicion:${op}`, titulo: `Requisición de ${op}`, cuerpo: `Producción pide insumos para ${d.cantidad} unidades${req2.some((x) => x.falta > 0) ? ' · hay insumos que faltan' : ''}`, ruta: '/almacen/requisiciones' });
     await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: 'OP_CREADA', entidad: 'orden_produccion', entidadId: op, detalle: d, ip: req.ip });
     // La OP se crea igual aunque falten insumos: Producción decide; la alerta queda en la respuesta.
     return reply.code(201).send(proyectarCostos(req.usuario!, { codigo: op, estado: 'PENDIENTE', calculo: { lotes: calc.lotes, unidadesObtenidas: calc.unidadesObtenidas, masaKg: calc.masaKg, costoInsumos: calc.costoInsumos },
@@ -1055,6 +1056,7 @@ export async function rutasFlujo(app: FastifyInstance) {
       });
       await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: 'REQUISICION_ATENDIDA', entidad: 'requisicion', entidadId: codigo, detalle: p.data, ip: req.ip });
       void emitirEvento('inventario.movimiento', r);
+      if (r.estado === 'ATENDIDA') resolver(`requisicion:${r.op}`);
       return r;
     } catch (e) {
       const err = e as Error & { status?: number };

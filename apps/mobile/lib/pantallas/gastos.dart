@@ -6,7 +6,8 @@ import '../ui/comunes.dart';
 import 'cobranza.dart' show BotonVoucher;
 import 'visor_comprobante.dart';
 
-/// Gastos de caja chica (menú, gasolina, distribución): salen de la caja abierta y entran a la liquidación diaria.
+/// Pago de caja desde el celular (informe final, REQ-05/06): el gasto del vendedor (menú, gasolina…) sale de su caja chica abierta
+/// y entra a la liquidación del día. Los pagos desde Caja grande se registran en la web (Finanzas → Pago de caja).
 class Gastos extends StatefulWidget {
   const Gastos({super.key});
   @override
@@ -79,7 +80,7 @@ class _GastosState extends State<Gastos> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Gastos')),
+        appBar: AppBar(title: const Text('Pago de caja')),
         body: ListView(padding: EdgeInsets.fromLTRB(16, 16, 16, 24 + MediaQuery.of(context).viewPadding.bottom), children: [
           Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             DropdownButtonFormField<String>(

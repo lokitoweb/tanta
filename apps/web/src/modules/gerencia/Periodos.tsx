@@ -77,7 +77,7 @@ export function Periodos() {
                 <tr>
                   <th>Período</th>
                   <th className="t-right">Ventas netas</th>
-                  <th className="t-right">CIF</th>
+                  <th className="t-right">Costos</th>
                   <th className="t-right">Estado</th>
                   <th className="t-right">Cerrado</th>
                   <th />

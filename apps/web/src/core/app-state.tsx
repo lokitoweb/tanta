@@ -161,6 +161,12 @@ export function useApp(): Estado {
 }
 
 /** Renderiza children solo si el rol activo tiene el permiso. */
+/** Con cualquiera de los permisos (una pantalla que sirve a varios roles). */
+export function GateAlguno({ permisos, children, siNo = null }: { permisos: string[]; children: ReactNode; siNo?: ReactNode }) {
+  const { puede } = useApp();
+  return <>{permisos.some((p) => puede(p)) ? children : siNo}</>;
+}
+
 export function Gate({ permiso, children, siNo = null }: { permiso: string; children: ReactNode; siNo?: ReactNode }) {
   const { puede } = useApp();
   return <>{puede(permiso) ? children : siNo}</>;

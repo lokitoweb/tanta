@@ -525,7 +525,8 @@ class _HistorialProduccionState extends State<HistorialProduccion> {
                             final abierta = x['estado'] == 'EN_PRODUCCION';
                             return ListTile(
                               title: Text('${x['codigo']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                              subtitle: Text('${_dma('${x['fecha']}')}${x['turnoNombre'] == null ? '' : ' · turno ${'${x['turnoNombre']}'.toLowerCase()}'} · ${_c((x['unidades'] as num?) ?? 0)} unidades'),
+                              subtitle: Text('${_dma('${x['fecha']}')}${x['turnoNombre'] == null ? '' : ' · turno ${'${x['turnoNombre']}'.toLowerCase()}'} · ${_c((x['unidades'] as num?) ?? 0)} unidades'
+                                  '${((x['detalle'] as List?) ?? const []).isEmpty ? '' : '\n${((x['detalle'] as List?) ?? const []).cast<Map>().map((d) => '${d['producto']} ${_c((d['cantidad'] as num?) ?? 0)}').join(' · ')}'}'),
                               trailing: Insignia(abierta ? 'En producción' : 'Cerrada', tono: abierta ? Tono.warn : Tono.ok, punto: true),
                               onTap: () async {
                                 await Navigator.push(context, MaterialPageRoute(builder: (_) => DetalleHoja(codigo: '${x['codigo']}')));

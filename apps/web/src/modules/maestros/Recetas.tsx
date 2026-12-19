@@ -167,7 +167,7 @@ export function Recetas() {
                   <b>{money(mo)}</b>
                 </li>
                 <li>
-                  <span>+ Costos indirectos <em>(costos del mes ÷ horas de horno del mes × horas de horno del lote ÷ unidades)</em></span>
+                  <span>+ Costos <em>(costos del mes ÷ horas de horno del mes × horas de horno del lote ÷ unidades)</em></span>
                   <b>{money(cif)}</b>
                 </li>
                 <li className="cascada__total">

@@ -5,7 +5,7 @@ import { autenticar, exigir, error } from '../seguridad.js';
 import { auditar } from '../auditoria.js';
 import { invalidar } from '../cache.js';
 import { emitirEvento } from './sistema.js';
-import { avisar, notificar } from './notificaciones.js';
+import { avisar, notificar, resolver } from './notificaciones.js';
 
 /**
  * Almacén del INF-TEC-001 (M05): proveedores (MAE-09), compras con documento y costo promedio ponderado,
@@ -174,7 +174,7 @@ export async function rutasAlmacen(app: FastifyInstance) {
       return { id: k.id, codigo, diferencias };
     });
     await auditar({ ...actor(req), accion: 'CONTEO_REGISTRADO', entidad: 'conteo', entidadId: r.codigo, detalle: { items: p.data.items.length, diferencias: r.diferencias } });
-    avisar([{ permiso: 'conteo.aprobar' }], { tipo: 'conteo', titulo: 'Conteo por aprobar', cuerpo: `${r.codigo}: ${r.diferencias} diferencia(s)`, ruta: '/almacen/conteos' });
+    avisar([{ permiso: 'conteo.aprobar' }], { tipo: 'conteo', titulo: 'Conteo por aprobar', cuerpo: `${r.codigo}: ${r.diferencias} diferencia(s)`, ruta: '/almacen/conteos', ref: `conteo:${r.codigo}` });
     return reply.code(201).send({ ...r, estado: 'PENDIENTE' });
     });
   });
@@ -213,6 +213,7 @@ export async function rutasAlmacen(app: FastifyInstance) {
       });
       invalidar('cat:');
       await auditar({ ...actor(req), accion: p.data.aprobar ? 'CONTEO_APROBADO' : 'CONTEO_RECHAZADO', entidad: 'conteo', entidadId: r.codigo, detalle: { ajustes: r.ajustes, motivo: p.data.motivo } });
+      resolver(`conteo:${r.codigo}`);
       avisar([{ usuarioId: r.registradoPor }], { tipo: 'conteo', titulo: 'Conteo', cuerpo: `${r.codigo} ${p.data.aprobar ? `aprobado: ${r.ajustes} ajuste(s)` : 'rechazado'}`, ruta: '/almacen/conteos' });
       return { codigo: r.codigo, estado: p.data.aprobar ? 'APROBADO' : 'RECHAZADO', ajustes: r.ajustes };
     });

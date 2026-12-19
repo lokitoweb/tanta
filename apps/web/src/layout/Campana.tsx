@@ -32,11 +32,15 @@ export function Campana() {
   const ref = useCerrarAfuera(abierto, () => setAbierto(false));
   const [datos, setDatos] = useState<{ noLeidas: number; avisos: Aviso[] }>({ noLeidas: 0, avisos: [] });
   const navegar = useNavigate();
+  const [soloNuevas, setSoloNuevas] = useState(false);
   const cargar = () => api<typeof datos>('/notificaciones').then(setDatos).catch(() => {});
   useEffect(() => {
     void cargar();
     const t = setInterval(() => void cargar(), 30_000);
-    return () => clearInterval(t);
+    // Al volver a la pestaña se actualiza enseguida (no espera los 30 s).
+    const alVolver = () => { if (document.visibilityState === 'visible') void cargar(); };
+    document.addEventListener('visibilitychange', alVolver);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', alVolver); };
   }, []);
 
   const abrir = async (a: Aviso) => {
@@ -61,11 +65,16 @@ export function Campana() {
             <b>Notificaciones{datos.noLeidas > 0 && <span className="campana__chip">{datos.noLeidas} nuevas</span>}</b>
             {datos.noLeidas > 0 && <button className="campana__todas" onClick={() => void todas()}><Icon name="check" size={14} />Marcar leídas</button>}
           </div>
+          <div className="chips campana__filtro">
+            <button className={`chipfilter ${!soloNuevas ? 'is-active' : ''}`} onClick={() => setSoloNuevas(false)}>Todas</button>
+            <button className={`chipfilter ${soloNuevas ? 'is-active' : ''}`} onClick={() => setSoloNuevas(true)}>No leídas <b>{datos.noLeidas}</b></button>
+          </div>
           {!datos.avisos.length && (
             <div className="campana__vacio"><Icon name="bell" size={28} /><span>Estás al día</span><small>No tienes notificaciones.</small></div>
           )}
           <div className="campana__lista">
-            {datos.avisos.slice(0, 30).map((a) => {
+            {/* Las últimas 100 (antes solo 30): lo atendido se marca leído solo, así la campana no se queda en «99+». */}
+            {datos.avisos.filter((a) => !soloNuevas || !a.leida).map((a) => {
               const k = TIPO[a.tipo] ?? { icono: 'bell', tono: 'neutro' };
               return (
                 <button key={a.id} role="menuitem" className={`campana__item${a.leida ? '' : ' is-nueva'}`} onClick={() => void abrir(a)}>

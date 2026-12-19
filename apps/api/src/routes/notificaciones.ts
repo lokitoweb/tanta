@@ -13,7 +13,8 @@ import { franjasEntrega } from './flujo.js';
  * Gerencia decide en Roles quién recibe qué, sin tocar código.
  */
 
-export interface Aviso { tipo: string; titulo: string; cuerpo: string; ruta?: string }
+/** ref: de qué asunto es (pedido:PED-…). Un aviso nuevo del mismo asunto deja leídos los anteriores (ya no aplican). */
+export interface Aviso { tipo: string; titulo: string; cuerpo: string; ruta?: string; ref?: string }
 export type Destino = { permiso: string } | { usuarioId: string } | { clienteId: string };
 
 async function usuariosDe(d: Destino): Promise<string[]> {
@@ -28,11 +29,18 @@ async function usuariosDe(d: Destino): Promise<string[]> {
 export async function notificar(destinos: Destino[], a: Aviso): Promise<number> {
   const ids = [...new Set((await Promise.all(destinos.map(usuariosDe))).flat())];
   if (!ids.length) return 0;
-  await q(`INSERT INTO core.notificacion (usuario_id, tipo, titulo, cuerpo, ruta)
-    SELECT u, $2, $3, $4, $5 FROM unnest($1::uuid[]) u`, [ids, a.tipo, a.titulo.slice(0, 120), a.cuerpo.slice(0, 300), a.ruta ?? '']);
+  if (a.ref) await resolverAvisos(a.ref);
+  await q(`INSERT INTO core.notificacion (usuario_id, tipo, titulo, cuerpo, ruta, ref)
+    SELECT u, $2, $3, $4, $5, $6 FROM unnest($1::uuid[]) u`, [ids, a.tipo, a.titulo.slice(0, 120), a.cuerpo.slice(0, 300), a.ruta ?? '', a.ref ?? null]);
   for (const id of ids) void enviarPush(id, a.titulo, a.cuerpo).catch(() => {});
   return ids.length;
 }
+
+/** REQ-02: el asunto ya se atendió (pedido que avanzó, requisición atendida, deuda pagada…): sus avisos pendientes quedan leídos. */
+export async function resolverAvisos(ref: string): Promise<void> {
+  await q('UPDATE core.notificacion SET leida_en = now() WHERE ref = $1 AND leida_en IS NULL', [ref]);
+}
+export const resolver = (ref: string) => void resolverAvisos(ref).catch(() => {});
 
 /** Sin esperar ni romper la operación principal: un aviso fallido no deshace una venta. */
 export const avisar = (destinos: Destino[], a: Aviso) => void notificar(destinos, a).catch(() => {});
@@ -60,9 +68,11 @@ export async function despacharAvisosPedido(): Promise<number> {
     if (!regla) continue;
     const motivo = ['RECHAZADO', 'CANCELADO'].includes(ch.estado) && ch.motivo ? ` (${ch.motivo})` : '';
     await notificar([{ clienteId: ch.cliente_id }], { tipo: 'pedido', titulo: `Pedido ${ch.codigo}`, cuerpo: `Hola, ${regla.texto}${motivo}.`, ruta: `/pedidos/${ch.codigo}` });
+    // El aviso del personal sobre el estado anterior ya no aplica: el nuevo lo reemplaza (o se resuelve si nadie más debe actuar).
+    if (!regla.area) await resolverAvisos(`pedido:${ch.codigo}`);
     if (regla.area) {
       await notificar([{ permiso: regla.area }], {
-        tipo: 'pedido', titulo: `${ch.codigo} · ${ch.cliente}`,
+        tipo: 'pedido', titulo: `${ch.codigo} · ${ch.cliente}`, ref: `pedido:${ch.codigo}`,
         // Oferta tomada: el vendedor la confirma y sale del stock, sin producción.
         cuerpo: ch.es_oferta && ch.estado === 'REGISTRADO' ? `Tomó una oferta · S/ ${num(ch.total).toFixed(2)} · confírmala: sale del stock, sin producción`
           : `${regla.textoArea![0].toUpperCase()}${regla.textoArea!.slice(1)} · S/ ${num(ch.total).toFixed(2)}${motivo}`, ruta: '/ventas/pedidos',

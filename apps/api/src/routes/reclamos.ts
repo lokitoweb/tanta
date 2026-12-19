@@ -4,7 +4,7 @@ import { q, tx, uno } from '../db.js';
 import { autenticar, error } from '../seguridad.js';
 import { auditar } from '../auditoria.js';
 import { emitirEvento, guardarImagen } from './sistema.js';
-import { avisar } from './notificaciones.js';
+import { avisar, resolver } from './notificaciones.js';
 
 /**
  * Reclamos (pedido del ingeniero): el cliente lo registra desde la app (con su pedido y una foto si quiere), la panadería
@@ -78,7 +78,7 @@ export async function rutasReclamos(app: FastifyInstance) {
         [yo.clienteId, pedido?.id ?? null, d.tipo, d.descripcion, foto, req.usuario!.id])).rows[0]);
       await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: 'RECLAMO_REGISTRADO', entidad: 'reclamo', entidadId: r.codigo,
         detalle: { tipo: d.tipo, pedido: d.pedido, foto: Boolean(foto) }, ip: req.ip });
-      avisar([{ permiso: 'reclamos.gestionar' }], { tipo: 'reclamo', titulo: `Reclamo ${r.codigo}`, cuerpo: `${req.usuario!.nombre}: ${d.descripcion.slice(0, 160)}`, ruta: '/ventas/reclamos' });
+      avisar([{ permiso: 'reclamos.gestionar' }], { tipo: 'reclamo', ref: `reclamo:${r.codigo}`, titulo: `Reclamo ${r.codigo}`, cuerpo: `${req.usuario!.nombre}: ${d.descripcion.slice(0, 160)}`, ruta: '/ventas/reclamos' });
       void emitirEvento('reclamo.nuevo', { codigo: r.codigo });
       return reply.code(201).send({ codigo: r.codigo, estado: 'ABIERTO' });
     } catch (e) {
@@ -120,8 +120,8 @@ export async function rutasReclamos(app: FastifyInstance) {
       });
       await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: r.de === r.a ? 'RECLAMO_RESPONDIDO' : `RECLAMO_${r.a}`, entidad: 'reclamo', entidadId: codigo,
         detalle: { de: r.de, a: r.a }, ip: req.ip });
-      if (yo.clienteId) avisar([{ permiso: 'reclamos.gestionar' }], { tipo: 'reclamo', titulo: `Reclamo ${codigo}`, cuerpo: `El cliente respondió: ${p.data.mensaje.slice(0, 160)}`, ruta: '/ventas/reclamos' });
-      else avisar([{ clienteId: r.clienteId }], { tipo: 'reclamo', titulo: `Tu reclamo ${codigo}${r.a !== r.de ? ` está ${NOMBRE[r.a]}` : ''}`, cuerpo: p.data.mensaje.slice(0, 200), ruta: `/reclamos/${codigo}` });
+      if (yo.clienteId) avisar([{ permiso: 'reclamos.gestionar' }], { tipo: 'reclamo', ref: `reclamo:${codigo}`, titulo: `Reclamo ${codigo}`, cuerpo: `El cliente respondió: ${p.data.mensaje.slice(0, 160)}`, ruta: '/ventas/reclamos' });
+      else { resolver(`reclamo:${codigo}`); avisar([{ clienteId: r.clienteId }], { tipo: 'reclamo', titulo: `Tu reclamo ${codigo}${r.a !== r.de ? ` está ${NOMBRE[r.a]}` : ''}`, cuerpo: p.data.mensaje.slice(0, 200), ruta: `/reclamos/${codigo}` }); }
       void emitirEvento('reclamo.seguimiento', { codigo, estado: r.a });
       return { codigo, estado: r.a };
     } catch (e) {

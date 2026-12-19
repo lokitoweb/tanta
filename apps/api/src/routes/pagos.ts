@@ -25,8 +25,10 @@ const saldoCaja = async (c: PoolClient | null, aperturaId: string) => {
 
 /** Recalcula el estado del pago de la compra (3.2). */
 export async function actualizarEstadoPago(c: PoolClient, compraId: string) {
-  await c.query(`UPDATE core.compra k SET estado_pago = CASE WHEN x.pagado <= 0 THEN 'PENDIENTE' WHEN x.pagado + 0.005 >= k.total THEN 'PAGADO' ELSE 'PARCIAL' END
-    FROM (SELECT coalesce(sum(monto), 0) pagado FROM core.pago_compra WHERE compra_id = $1 AND estado = 'VIGENTE') x WHERE k.id = $1`, [compraId]);
+  const k = (await c.query<{ codigo: string; estado_pago: string }>(`UPDATE core.compra k SET estado_pago = CASE WHEN x.pagado <= 0 THEN 'PENDIENTE' WHEN x.pagado + 0.005 >= k.total THEN 'PAGADO' ELSE 'PARCIAL' END
+    FROM (SELECT coalesce(sum(monto), 0) pagado FROM core.pago_compra WHERE compra_id = $1 AND estado = 'VIGENTE') x WHERE k.id = $1 RETURNING k.codigo, k.estado_pago`, [compraId])).rows[0];
+  // REQ-02: pagada la deuda, su aviso «por pagar» queda leído.
+  if (k?.estado_pago === 'PAGADO') await c.query('UPDATE core.notificacion SET leida_en = now() WHERE ref = $1 AND leida_en IS NULL', [`deuda:${k.codigo}`]);
 }
 
 /** RN-09: al anular una compra, sus pagos vigentes pasan a ANULADO (el dinero vuelve a su caja). */
@@ -285,7 +287,7 @@ export async function rutasPagosCostos(app: FastifyInstance) {
     autorizadoPor: z.string().trim().max(80).default(''),
     cuentaCaja: z.string().trim().toUpperCase().max(20).nullable().default(null).transform((v) => v || null),
     aperturaCodigo: z.string().trim().toUpperCase().max(20).nullable().default(null).transform((v) => v || null),
-  }).refine((d) => d.costoIndirectoId || d.concepto.length >= 2, { message: 'Elige el costo indirecto o escribe el concepto.', path: ['concepto'] });
+  }).refine((d) => d.costoIndirectoId || d.concepto.length >= 2, { message: 'Elige el costo o escribe el concepto.', path: ['concepto'] });
 
   app.get('/pagos-costos', { preHandler: autenticar }, async (req, reply) => {
     const permisos = req.usuario!.permisos;
@@ -334,7 +336,7 @@ export async function rutasPagosCostos(app: FastifyInstance) {
         let concepto = d.concepto;
         if (d.costoIndirectoId) {
           const k = (await c.query<{ concepto: string }>('SELECT concepto FROM core.costo_indirecto WHERE id = $1', [d.costoIndirectoId])).rows[0];
-          if (!k) throw fallo(422, 'El costo indirecto no existe.');
+          if (!k) throw fallo(422, 'El costo no existe.');
           concepto = concepto || k.concepto;
         }
         let aperturaId: string | null = null;
@@ -395,11 +397,12 @@ export async function despacharAvisosPago(): Promise<number> {
   if (filas.length === 1) {
     const f = filas[0];
     const cuando = f.dias < 0 ? `venció hace ${-f.dias} día(s)` : f.dias === 0 ? 'vence hoy' : `vence en ${f.dias} día(s)`;
-    await notificar([{ permiso: 'compras.pagar' }], { tipo: 'compra', titulo: `Deuda ${f.codigo} por pagar`, cuerpo: `${f.proveedor}: S/ ${num(f.saldo).toFixed(2)} ${cuando}`, ruta: '/compras/deudas' });
+    await notificar([{ permiso: 'compras.pagar' }], { tipo: 'compra', ref: `deuda:${f.codigo}`, titulo: `Deuda ${f.codigo} por pagar`, cuerpo: `${f.proveedor}: S/ ${num(f.saldo).toFixed(2)} ${cuando}`, ruta: '/compras/deudas' });
   } else if (filas.length > 1) {
     const total = filas.reduce((t, x) => t + num(x.saldo), 0);
     const provs = [...new Set(filas.map((x) => x.proveedor))];
-    await notificar([{ permiso: 'compras.pagar' }], { tipo: 'compra', titulo: `${filas.length} compras con saldo por pagar`,
+    // El resumen de hoy reemplaza al de ayer.
+    await notificar([{ permiso: 'compras.pagar' }], { tipo: 'compra', ref: 'deudas:resumen', titulo: `${filas.length} compras con saldo por pagar`,
       cuerpo: `S/ ${total.toFixed(2)} · ${provs.slice(0, 3).join(', ')}${provs.length > 3 ? ` y ${provs.length - 3} más` : ''}`, ruta: '/compras/deudas' });
   }
   return filas.length;

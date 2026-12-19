@@ -319,10 +319,12 @@ export async function rutasAuth(app: FastifyInstance) {
   app.get('/auth/yo', { preHandler: autenticar }, async (req, reply) => {
     const u = req.usuario!;
     const filas = await q<{ id: string; grupo: string; etiqueta: string; ruta: string; icono: string }>(
-      `SELECT n.id, n.grupo, n.etiqueta, n.ruta, n.icono
-       FROM core.navegacion n
-       JOIN core.rol_permiso rp ON rp.permiso_id = n.permiso_id AND rp.rol_id = $1
-       ORDER BY n.grupo_orden, n.orden`,
+      // Una pantalla puede tener varias filas (una por permiso, p. ej. Pago de caja): se muestra una sola vez.
+      `SELECT id, grupo, etiqueta, ruta, icono FROM (
+         SELECT DISTINCT ON (n.ruta) n.id, n.grupo, n.etiqueta, n.ruta, n.icono, n.grupo_orden, n.orden
+         FROM core.navegacion n JOIN core.rol_permiso rp ON rp.permiso_id = n.permiso_id AND rp.rol_id = $1
+         ORDER BY n.ruta, n.grupo_orden, n.orden) x
+       ORDER BY grupo_orden, orden`,
       [u.rol],
     );
     const grupos: Array<{ titulo: string; items: unknown[] }> = [];

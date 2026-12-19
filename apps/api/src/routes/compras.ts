@@ -6,7 +6,7 @@ import { autenticar, exigir, error } from '../seguridad.js';
 import { auditar } from '../auditoria.js';
 import { invalidar } from '../cache.js';
 import { emitirEvento } from './sistema.js';
-import { avisar } from './notificaciones.js';
+import { avisar, resolver } from './notificaciones.js';
 import { actor, fallo, responder } from './almacen.js';
 import { anularPagosDeCompra } from './pagos.js';
 import { tipoDocumento } from './catalogos.js';
@@ -180,7 +180,7 @@ export async function rutasCompras(app: FastifyInstance) {
       });
       const r = (await detalleCompra('c.codigo = $1', [codigo], true))[0];
       await auditar({ ...actor(req), accion: 'COMPRA_REGISTRADA', entidad: 'compra', entidadId: codigo, detalle: { documento: r.documento, total: r.total } });
-      avisar([{ permiso: 'compras.verificar' }], { tipo: 'compra', titulo: `Compra ${codigo} por verificar`, cuerpo: `${r.proveedor} · ${r.documento} · ${r.items.length} insumo(s)`, ruta: '/almacen/compras' });
+      avisar([{ permiso: 'compras.verificar' }], { tipo: 'compra', ref: `compra:${codigo}`, titulo: `Compra ${codigo} por verificar`, cuerpo: `${r.proveedor} · ${r.documento} · ${r.items.length} insumo(s)`, ruta: '/almacen/compras' });
       return reply.code(201).send(r);
     });
   });
@@ -201,7 +201,7 @@ export async function rutasCompras(app: FastifyInstance) {
       });
       const r = (await detalleCompra('c.codigo = $1', [codigo], true))[0];
       await auditar({ ...actor(req), accion: 'COMPRA_CORREGIDA', entidad: 'compra', entidadId: codigo, detalle: { estadoAnterior: antes, total: r.total } });
-      avisar([{ permiso: 'compras.verificar' }], { tipo: 'compra', titulo: `Compra ${codigo} por verificar`, cuerpo: `${antes === 'EN_CORRECCION' ? 'Corregida: verifícala de nuevo' : 'Actualizada'} · ${r.documento}`, ruta: '/almacen/compras' });
+      avisar([{ permiso: 'compras.verificar' }], { tipo: 'compra', ref: `compra:${codigo}`, titulo: `Compra ${codigo} por verificar`, cuerpo: `${antes === 'EN_CORRECCION' ? 'Corregida: verifícala de nuevo' : 'Actualizada'} · ${r.documento}`, ruta: '/almacen/compras' });
       return r;
     });
   });
@@ -271,13 +271,14 @@ export async function rutasCompras(app: FastifyInstance) {
         invalidar('cat:');
         const k = await uno<{ total: string; proveedor: string; vence: string | null }>(`SELECT c.total, p.razon_social proveedor, c.vence_pago::text vence
           FROM core.compra c JOIN core.proveedor p ON p.id = c.proveedor_id WHERE c.codigo = $1`, [codigo]);
-        if (k) avisar([{ permiso: 'compras.pagar' }], { tipo: 'compra', titulo: `Deuda ${codigo} por pagar`, ruta: '/compras/deudas',
+        resolver(`compra:${codigo}`);
+        if (k) avisar([{ permiso: 'compras.pagar' }], { tipo: 'compra', ref: `deuda:${codigo}`, titulo: `Deuda ${codigo} por pagar`, ruta: '/compras/deudas',
           cuerpo: `Almacén verificó la compra: S/ ${num(k.total).toFixed(2)} a ${k.proveedor}${k.vence ? ` · vence ${k.vence}` : ''}` });
       }
       await auditar({ ...actor(req), accion: r.estado === 'VERIFICADA' ? 'COMPRA_VERIFICADA' : 'COMPRA_OBSERVADA', entidad: 'compra', entidadId: codigo, detalle: { observacion: r.resumen || undefined } });
       void emitirEvento(r.estado === 'VERIFICADA' ? 'compra.verificada' : 'compra.observada', { codigo });
       if (r.estado === 'OBSERVADA') {
-        avisar([{ permiso: 'compras.autorizar' }], { tipo: 'compra', titulo: `Compra ${codigo} observada`, cuerpo: `Almacén encontró diferencias: ${r.resumen}`, ruta: '/almacen/compras' });
+        avisar([{ permiso: 'compras.autorizar' }], { tipo: 'compra', ref: `compra:${codigo}`, titulo: `Compra ${codigo} observada`, cuerpo: `Almacén encontró diferencias: ${r.resumen}`, ruta: '/almacen/compras' });
       }
       return { codigo, estado: r.estado, observacion: r.resumen || null };
     });
@@ -291,7 +292,7 @@ export async function rutasCompras(app: FastifyInstance) {
       WHERE codigo = $1 AND estado = 'OBSERVADA' RETURNING id`, [codigo, req.usuario!.id]);
     if (!r) return reply.code(409).send(error(409, 'COMPRA_NO_OBSERVADA', 'Solo se autoriza la corrección de una compra observada.'));
     await auditar({ ...actor(req), accion: 'COMPRA_CORRECCION_AUTORIZADA', entidad: 'compra', entidadId: codigo, detalle: {} });
-    avisar([{ permiso: 'compras.registrar' }], { tipo: 'compra', titulo: `Corrige la compra ${codigo}`, cuerpo: 'Administración autorizó la corrección: ajusta cantidades o precios y vuelve a enviarla a verificación.', ruta: '/almacen/compras' });
+    avisar([{ permiso: 'compras.registrar' }], { tipo: 'compra', ref: `compra:${codigo}`, titulo: `Corrige la compra ${codigo}`, cuerpo: 'Administración autorizó la corrección: ajusta cantidades o precios y vuelve a enviarla a verificación.', ruta: '/almacen/compras' });
     return { codigo, estado: 'EN_CORRECCION' };
   });
 

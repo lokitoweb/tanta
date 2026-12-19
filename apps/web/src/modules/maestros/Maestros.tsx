@@ -86,7 +86,7 @@ export function CostosIndirectos() {
   const total = activos.reduce((s, i) => s + Number(i.montoMensual), 0);
   const produccion = activos.filter((i) => i.clasificacion === 'PRODUCCION').reduce((s, i) => s + Number(i.montoMensual), 0);
   return (
-    <Crud titulo="Costos indirectos" nombreExport="costos-indirectos"
+    <Crud titulo="Costos" nombreExport="costos"
       descripcion="Alquiler, luz, gas, planilla indirecta… Solo los costos de producción entran al costo del pan; al guardar, el costo de cada producto se recalcula."
       cargar={cargar} nuevo={{ codigo: '', concepto: '', tipo: 'FIJO', montoMensual: 0, activo: true, clasificacion: 'PRODUCCION', baseReparto: 'UNIDADES' }}
       crear={guardar('POST', '/costos-indirectos')} editar={(id, d) => api(`/costos-indirectos/${id}`, { method: 'PATCH', body: d })}
@@ -212,7 +212,7 @@ export function Productos() {
           { key: 'nombre', label: 'Nombre', requerido: true, max: 120 },
           { key: 'categoriaId', label: 'Categoría', tipo: 'select', opciones: cats },
           { key: 'estado', label: 'Estado', tipo: 'select', opciones: ESTADOS },
-          { key: 's-prod', label: 'Producción', tipo: 'seccion', ayuda: 'Con estos datos el sistema calcula la pérdida por cocción, la mano de obra, los costos indirectos y el vencimiento.' },
+          { key: 's-prod', label: 'Producción', tipo: 'seccion', ayuda: 'Con estos datos el sistema calcula la pérdida por cocción, la mano de obra, los costos y el vencimiento.' },
           { key: 'pesoMasaG', label: 'Peso de masa por unidad (g)', tipo: 'numero', ayuda: 'El bollito pesado antes de entrar al horno' },
           { key: 'pesoFinalG', label: 'Peso final por unidad (g)', tipo: 'numero', ayuda: 'El pan pesado al salir del horno' },
           { key: 'c-perdida', label: 'Pérdida por cocción', tipo: 'calculado', ayuda: 'Lo calcula el sistema: 1 − peso final ÷ peso de masa',
@@ -270,7 +270,7 @@ function FichaCosto({ producto, receta, igv }: { producto: Producto; receta: Rec
     ['Costo de insumos del lote', money(v('costoLote')), 'Cantidad de la receta × costo de cada insumo'],
     ['Costo de insumos por unidad', money(v('costoConMerma')), lote ? `Costo del lote ÷ ${lote} unidades reales` : 'Con la merma de proceso'],
     ['Mano de obra por unidad', money(v('moUnit')), 'Tiempo de horneado × costo de la hora ÷ unidades del lote'],
-    ['CIF por unidad', money(v('cifUnit')), 'Costos de producción repartidos'],
+    ['Costos por unidad', money(v('cifUnit')), 'Costos de producción repartidos'],
   ];
   return (
     <>
@@ -651,7 +651,7 @@ export function AnalisisPrecios() {
   const productos = dataset.productos.filter((p) => !p.insumoId && p.estado === 'ACTIVO');
   return (
     <>
-      <Encabezado titulo="Análisis de precios" descripcion="Cómo se forma el costo de cada pan y qué precio conviene. Se actualiza solo cuando cambian los costos de los insumos o los costos indirectos." />
+      <Encabezado titulo="Análisis de precios" descripcion="Cómo se forma el costo de cada pan y qué precio conviene. Se actualiza solo cuando cambian los costos de los insumos o los costos." />
       {productos.length ? <AnalisisPrecio igv={dataset.negocio.igv} productos={productos} recetas={dataset.recetas as unknown as Array<Record<string, unknown>>} />
         : <Vacio titulo="Sin productos activos" detalle="Registra productos en Maestros → Productos." />}
     </>

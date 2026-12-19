@@ -1403,6 +1403,7 @@ tr.is-clickable:hover td { background: var(--tanta-cream-100, #F6F1EA); }
 .campana__n { position: absolute; top: 2px; right: 1px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--tanta-state-danger, #b3261e); color: #fff; font-size: 0.625rem; font-weight: 700; line-height: 17px; text-align: center; }
 .campana__menu { width: min(380px, calc(100vw - 32px)); max-height: 72vh; padding: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; }
 .campana__cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px 16px 12px; border-bottom: 1px solid var(--tanta-border-subtle); }
+.campana__filtro { padding: 6px 14px 8px; }
 .campana__cab > b { display: flex; align-items: center; gap: 8px; font-size: 0.9375rem; font-weight: 700; color: var(--tanta-text-primary); }
 .campana__chip { padding: 2px 8px; border-radius: 999px; background: var(--tanta-state-danger-bg); color: var(--tanta-state-danger); font-size: 0.6875rem; font-weight: 700; }
 .campana__todas { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; color: var(--tanta-text-secondary); }
@@ -1796,6 +1797,9 @@ tr.is-clickable:hover td { background: var(--tanta-cream-100, #F6F1EA); }
 .liq__tabla, .liq__resumen { margin-top: 12px; }
 .liq__resumen { max-width: 360px; margin-left: auto; }
 .liq__firmas { display: flex; gap: 48px; margin-top: 56px; }
+.liq-detalle { margin: 10px 0; }
+.liq-detalle summary { cursor: pointer; font-weight: 600; color: var(--tanta-primario); margin-bottom: 8px; }
+.liq-detalle .table-wrap + .table-wrap { margin-top: 10px; }
 .liq__firmas > div { flex: 1; text-align: center; font-size: .8125rem; color: var(--tanta-text-secondary); }
 .liq__firmas span { display: block; border-top: 1px solid var(--tanta-text-primary); margin-bottom: 6px; }
 

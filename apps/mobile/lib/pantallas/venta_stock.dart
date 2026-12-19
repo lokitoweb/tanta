@@ -128,7 +128,17 @@ class _VentaStockState extends State<VentaStock> {
         if (_pideAprobacion && _aprobacion != null) 'aprobacionId': _aprobacion!['id'],
       });
       aviso.showSnackBar(SnackBar(content: Text('Venta de stock ${r['codigo']} · ${dinero(_n(r['total']))} · lista para despacho'), backgroundColor: TantaColors.stateOk));
-      nav.pop(true);
+      // Abierta encima (acción del inicio) se cierra; como pestaña del vendedor no hay a dónde volver (quedaba en negro):
+      // se limpia para la siguiente venta y se recarga lo disponible.
+      if (nav.canPop()) {
+        nav.pop(true);
+      } else if (mounted) {
+        final usadas = List.of(_lineas);
+        setState(_lineas.clear);
+        // Los campos se sueltan después de redibujar (antes, el TextField aún los usa).
+        WidgetsBinding.instance.addPostFrameCallback((_) { for (final l in usadas) { l.precio.dispose(); } });
+        await _cargar();
+      }
     } catch (e) {
       aviso.showSnackBar(SnackBar(content: Text(_mensaje(e)), backgroundColor: TantaColors.stateDanger));
     } finally {

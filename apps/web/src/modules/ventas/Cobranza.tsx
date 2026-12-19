@@ -20,7 +20,9 @@ interface Cierre { fecha: string; total: number; porMedio: Array<{ medio: string
   /** Efectivo del día que entró a una caja chica, y quién tiene la suya abierta (al cerrarla se cierra todo). */
   cajasChicas: Array<{ codigo: string; estado: string; vendedorId: string; vendedor: string; pagos: number; monto: number }>; conCajaAbierta: string[];
   liquidacion: { ingresos: Array<{ medio: string; monto: number }>; gastos: Array<{ medio: string; monto: number }>; totalIngresos: number; totalGastos: number; neto: number;
-    detalleGastos: Array<{ codigo: string; concepto: string; tipo: string; medio: string; monto: number }> };
+    detalleGastos: Array<{ codigo: string; concepto: string; tipo: string; medio: string; monto: number; documento?: string | null; usuarioId?: string; caja?: string }> };
+  /** Cada cobro del día: el detalle de la liquidación y lo que firma el vendedor. */
+  cobros?: Array<{ recibo: string; cliente: string; medio: string; monto: number; vendedorId: string; hora: string; enCajaChica: boolean }>;
   vendedores: CajaVendedor[]; pendientes: Array<{ fecha: string; vendedor: string; total: number; estado: string }> }
 interface Cxc { id: string; clienteId: string; documento: string; saldo: number; pagado: number; venceEn: string; diasVencido: number; vencida: boolean }
 const hoy = () => new Date(Date.now() - 5 * 3_600_000).toISOString().slice(0, 10);
@@ -42,6 +44,8 @@ export function Cobranza() {
   const [cierre, setCierre] = useState<Cierre | null>(null);
   // Aval impreso de la liquidación del vendedor (se abre al recibir; también desde su fila).
   const [aval, setAval] = useState<string | null>(null);
+  // REQ-04: liquidación del día para imprimir y firmar; '*' = todo el día, o el id de un vendedor.
+  const [imprimir, setImprimir] = useState<string | null>(null);
   const [fecha, setFecha] = useState(hoy());
   const [estado, setEstado] = useState<EstadoCuenta | null>(null);
   const [estadoCliente, setEstadoCliente] = useState<string | null>(null);
@@ -69,6 +73,10 @@ export function Cobranza() {
   const { suma, queda, problema: falta } = revisar(pago?.lineas ?? [], debe);
   const problema = !pago || !cuenta ? 'Elige el cliente.' : falta;
   const mio = cierre?.vendedores.find((v) => v.vendedorId === sesion.usuario.id);
+  // Quienes cobraron ese día (también lo de caja chica), para imprimir la liquidación de cada uno.
+  const vendedoresDia = [...new Map([...(cierre?.vendedores ?? []).map((v) => [v.vendedorId, v.vendedor] as const), ...(cierre?.cajasChicas ?? []).map((k) => [k.vendedorId, k.vendedor] as const)]).entries()]
+    .map(([id, nombre]) => ({ id, nombre }));
+  const nombreVendedor = (id: string) => vendedoresDia.find((v) => v.id === id)?.nombre ?? '—';
   const accionCaja = async (fn: () => Promise<string>) => {
     setGuardando(true);
     try { const t = await fn(); setRendir(null); setRecibir(null); cargarCierre(); setAviso({ tono: 'ok', texto: t }); }
@@ -216,6 +224,25 @@ export function Cobranza() {
         )}
       </Dialogo>
 
+      {cierre && imprimir && (() => {
+        // REQ-04: liquidación del día (o de un vendedor) con el detalle de cobros y egresos, para firmar con DNI y huella.
+        const todo = imprimir === '*', v = cierre.vendedores.find((x) => x.vendedorId === imprimir), r = v?.rendicion;
+        const cobros = (cierre.cobros ?? []).filter((c) => todo || c.vendedorId === imprimir);
+        const egresos = cierre.liquidacion.detalleGastos.filter((g) => todo || g.usuarioId === imprimir);
+        const cobrado = cobros.reduce((s, c) => s + c.monto, 0), gastado = egresos.reduce((s, g) => s + g.monto, 0);
+        const nombre = todo ? 'Todos los vendedores' : nombreVendedor(imprimir);
+        return <DialogoLiquidacion abierto titulo="Liquidación diaria" archivo={`liquidacion-${todo ? 'dia' : nombre.toLowerCase().replace(/\s+/g, '-')}-${cierre.fecha}`} onCerrar={() => setImprimir(null)}
+          datos={[['Día', cierre.fecha.split('-').reverse().join('/')], ['Vendedor', nombre], ['Impreso por', sesion.usuario.nombre]]}
+          secciones={[
+            { titulo: 'Ingresos: cobros recibidos', filas: cobros.map((c) => [`${c.hora} · ${c.recibo} · ${c.cliente} · ${nombreMedio(c.medio)}${c.enCajaChica ? ' (caja chica)' : ''}${todo ? ` · ${nombreVendedor(c.vendedorId)}` : ''}`, c.monto] as [string, number]), total: 'Total cobrado' },
+            { titulo: 'Egresos: gastos y pagos', filas: egresos.map((g) => [`${g.codigo}${g.documento ? ` · ${g.documento}` : ''} · ${g.concepto} (${g.tipo.toLowerCase()}) · ${nombreMedio(g.medio)}`, g.monto] as [string, number]), total: 'Total egresos' },
+          ]}
+          resumen={[['Total cobrado', cobrado], ['(−) Gastos y pagos', gastado], ['Neto', cobrado - gastado, true],
+            ...(r ? [['Efectivo cobrado', r.efectivoEsperado] as [string, number], ['Total rendido / entregado', r.efectivoRecibido ?? r.efectivoEntregado] as [string, number],
+              [r.diferencia > 0.009 ? 'Sobrante' : r.diferencia < -0.009 ? 'Faltante' : 'Diferencia', r.diferencia, true] as [string, number, boolean]] : [])]}
+          nota={!todo && !r ? 'Aún sin rendición registrada: lo entregado y la diferencia se completan al rendir.' : null}
+          firmas={[todo ? 'Responsable de caja' : `Vendedor: ${nombre} · DNI ________ · Huella`, 'Recibido por (caja)']} />;
+      })()}
       {(() => {
         const v = cierre?.vendedores.find((x) => x.vendedorId === aval), r = v?.rendicion;
         return v && r ? <DialogoLiquidacion abierto titulo="Liquidación de vendedor" archivo={`liquidacion-${v.vendedor.toLowerCase().replace(/\s+/g, '-')}-${r.fecha}`} onCerrar={() => setAval(null)}
@@ -319,7 +346,29 @@ export function Cobranza() {
                 })}</tbody>
                 <tfoot><tr><td><strong>Total</strong></td><td className="t-right"><strong>{money(cierre.liquidacion.totalIngresos)}</strong></td><td className="t-right"><strong>{money(cierre.liquidacion.totalGastos)}</strong></td><td /></tr></tfoot>
               </table></div>
-              {cierre.liquidacion.detalleGastos.length > 0 && <p className="t-muted">{cierre.liquidacion.detalleGastos.map((g) => `${g.concepto} (${g.tipo.toLowerCase()}) ${money(g.monto)}`).join(' · ')}</p>}
+              {/* REQ-04 (informe final): el detalle completo y la impresión para la firma del vendedor. */}
+              <details className="liq-detalle">
+                <summary>Ver detalle de la liquidación ({(cierre.cobros ?? []).length} cobro(s) · {cierre.liquidacion.detalleGastos.length} gasto(s) y pago(s))</summary>
+                <div className="table-wrap"><table className="table table--compacta">
+                  <thead><tr><th>Hora</th><th>Recibo</th><th>Cliente</th><th>Medio</th><th>Vendedor</th><th className="t-right">Monto</th></tr></thead>
+                  <tbody>{(cierre.cobros ?? []).map((c, i) => <tr key={i}><td>{c.hora}</td><td className="mono">{c.recibo}</td><td>{c.cliente}</td><td>{nombreMedio(c.medio)}{c.enCajaChica && <span className="t-muted"> · caja chica</span>}</td>
+                    <td>{nombreVendedor(c.vendedorId)}</td><td className="t-right">{money(c.monto)}</td></tr>)}</tbody>
+                  <tfoot><tr><td colSpan={5}><strong>Total cobrado</strong></td><td className="t-right"><strong>{money(cierre.liquidacion.totalIngresos)}</strong></td></tr></tfoot>
+                </table></div>
+                {cierre.liquidacion.detalleGastos.length > 0 && <div className="table-wrap"><table className="table table--compacta">
+                  <thead><tr><th>Documento</th><th>Concepto</th><th>Tipo</th><th>Origen</th><th>Medio</th><th className="t-right">Monto</th></tr></thead>
+                  <tbody>{cierre.liquidacion.detalleGastos.map((g) => <tr key={g.codigo}><td className="mono">{g.codigo}{g.documento && <div className="t-muted">{g.documento}</div>}</td><td>{g.concepto}</td><td>{g.tipo}</td><td>{g.caja ?? '—'}</td><td>{nombreMedio(g.medio)}</td><td className="t-right">{money(g.monto)}</td></tr>)}</tbody>
+                  <tfoot><tr><td colSpan={5}><strong>Total gastos y pagos</strong></td><td className="t-right"><strong>{money(cierre.liquidacion.totalGastos)}</strong></td></tr></tfoot>
+                </table></div>}
+                <p className="t-muted">Neto del día {money(cierre.liquidacion.neto)} · lo entregado y la diferencia de cada vendedor están en la tabla de arriba y en su liquidación impresa.</p>
+              </details>
+              <div className="fila-acciones">
+                <select className="field__input" aria-label="Liquidación a imprimir" value="" onChange={(e) => e.target.value && setImprimir(e.target.value)}>
+                  <option value="">Imprimir liquidación…</option>
+                  <option value="*">Todo el día</option>
+                  {vendedoresDia.map((v) => <option key={v.id} value={v.id}>{v.nombre}</option>)}
+                </select>
+              </div>
             </div>
           )}
           {cierre && cierre.pendientes.length > 0 && (

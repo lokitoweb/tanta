@@ -574,7 +574,7 @@ class _PanelInicio extends StatelessWidget {
       case PerfilApp.vendedor:
         return [
           if (api.puede('caja.abrir')) accion('Apertura / cierre', Icons.point_of_sale_outlined, const CajaChica()),
-          if (api.puede('gastos.registrar')) accion('Gastos', Icons.receipt_long_outlined, const Gastos()),
+          if (api.puede('gastos.registrar')) accion('Pago de caja', Icons.receipt_long_outlined, const Gastos()),
           if (api.puede('reclamos.ver')) accion('Reclamos', Icons.support_agent_outlined, const Reclamos()),
           // Informe QA #02, caso 03: recordatorio a sus clientes que aún no pidieron.
           if (api.puede('clientes.avisar')) accion('Avisos a clientes', Icons.campaign_outlined, const AvisosClientes()),

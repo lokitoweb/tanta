@@ -462,7 +462,7 @@ const REPORTES: Record<string, Reporte> = {
         { concepto: 'Merma', tipo: 'Variable', monto: num(r?.merma) },
         { concepto: 'Mano de obra', tipo: 'Variable', monto: num(r?.mo) },
         ...(totalMes ? conceptos.map((c) => ({ concepto: `CIF · ${c.concepto}`, tipo: c.tipo === 'FIJO' ? 'Fijo' : 'Variable', monto: cif * num(c.monto_mensual) / totalMes }))
-          : [{ concepto: 'CIF', tipo: 'Variable', monto: cif }]),
+          : [{ concepto: 'Costos', tipo: 'Variable', monto: cif }]),
       ].map((x) => ({ ...x, sobreVentas: netas ? x.monto / netas : 0 }));
       return { filas, resumen: { ventasNetas: netas, costoVentas: num(r?.costo) } };
     },
@@ -812,7 +812,7 @@ const REPORTES: Record<string, Reporte> = {
           ...lineas.map((l) => ({ concepto: `${l.insumo} (${l.unidad})${l.pct_panadero !== null ? ` · ${(num(l.pct_panadero) * 100).toFixed(1)} % panadero` : ''}`, cantidad: num(l.cantidad) / rend, cpp: num(l.cpp), costo: num(l.cantidad) * num(l.cpp) / rend })),
           { concepto: `Costo de insumos (incluye merma ${(num(r.merma_estandar) * 100).toFixed(1)} %)`, cantidad: null, cpp: null, costo: num(r.costo_con_merma) },
           { concepto: 'Mano de obra directa', cantidad: null, cpp: null, costo: num(r.mo_unitario) },
-          { concepto: 'Costos indirectos (CIF)', cantidad: null, cpp: null, costo: num(r.cif_unitario) },
+          { concepto: 'Costos', cantidad: null, cpp: null, costo: num(r.cif_unitario) },
           { concepto: 'Costo total unitario', cantidad: null, cpp: null, costo },
           { concepto: 'Precio de venta neto (sin IGV)', cantidad: null, cpp: null, costo: neto },
           { concepto: 'Utilidad bruta por unidad', cantidad: null, cpp: null, costo: utilidad },

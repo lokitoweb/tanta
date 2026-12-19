@@ -156,10 +156,14 @@ export async function rutasHojas(app: FastifyInstance) {
     const t = z.object({ turno: z.string().trim().toUpperCase().max(20).optional() }).safeParse(req.query);
     const filas = await q<Record<string, string>>(`SELECT h.codigo, h.fecha::text, h.estado, h.cerrada_en::text, h.turno, t.nombre turno_nombre,
         (SELECT count(*) FROM core.orden_produccion o WHERE o.hoja_id = h.id) productos,
-        (SELECT coalesce(sum(o.cantidad_producida), 0) FROM core.orden_produccion o WHERE o.hoja_id = h.id) unidades
+        (SELECT coalesce(sum(o.cantidad_producida), 0) FROM core.orden_produccion o WHERE o.hoja_id = h.id) unidades,
+        -- REQ-01 (informe final): qué panes y cuántos tiene el lote, sin abrirlo (lo producido; en curso, lo solicitado).
+        (SELECT coalesce(json_agg(json_build_object('producto', o.producto, 'cantidad', coalesce(o.cantidad_producida, o.cantidad)) ORDER BY o.producto), '[]')
+           FROM core.orden_produccion o WHERE o.hoja_id = h.id AND o.estado <> 'ANULADA') detalle
       FROM core.hoja_produccion h LEFT JOIN core.turno_produccion t ON t.codigo = h.turno
       WHERE ($1::text IS NULL OR h.turno = $1) ORDER BY h.creado_en DESC LIMIT 200`, [t.success && t.data.turno ? t.data.turno : null]);
-    return filas.map((f) => ({ codigo: f.codigo, fecha: f.fecha, estado: f.estado, turno: f.turno, turnoNombre: f.turno_nombre, cerradaEn: f.cerrada_en, productos: num(f.productos), unidades: num(f.unidades) }));
+    return filas.map((f) => ({ codigo: f.codigo, fecha: f.fecha, estado: f.estado, turno: f.turno, turnoNombre: f.turno_nombre, cerradaEn: f.cerrada_en, productos: num(f.productos), unidades: num(f.unidades),
+      detalle: (f.detalle as unknown as Array<{ producto: string; cantidad: string }>).map((d) => ({ producto: d.producto, cantidad: num(d.cantidad) })) }));
   });
 
   app.get('/produccion/hojas/:codigo', { preHandler: autenticar }, async (req, reply) => {

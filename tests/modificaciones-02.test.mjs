@@ -318,6 +318,6 @@ test('Instalación nueva: la semilla trae todos los permisos, menús y parámetr
     assert.equal(sql(`SELECT count(*) FROM core.permiso WHERE id = '${p}'`), '1', p);
   }
   assert.equal(sql("SELECT count(*) FROM core.rol WHERE id = 'DESPACHO'"), '1');
-  assert.equal(sql("SELECT count(*) FROM core.navegacion WHERE ruta IN ('/ventas/despacho','/ventas/gastos','/ventas/promociones','/ventas/avisos','/produccion/hoja','/gerencia/punto-equilibrio')"), '6');
+  assert.equal(sql("SELECT count(*) FROM core.navegacion WHERE ruta IN ('/ventas/despacho','/finanzas/pago-caja','/ventas/promociones','/ventas/avisos','/produccion/hoja','/gerencia/punto-equilibrio')"), '7');
   assert.equal(sql("SELECT count(*) FROM core.parametro WHERE clave = 'hora_corte_mismo_dia'"), '1');
 });

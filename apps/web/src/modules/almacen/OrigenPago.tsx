@@ -15,9 +15,9 @@ export function useCajas(activo: boolean) {
   const [error, setError] = useState<string | null>(null);
   const cargar = () => {
     if (!activo) return;
-    Promise.all([api<{ abiertas: Abierta[] }>('/cajas/chica'), api<Cuenta[]>('/caja-grande/cuentas')])
-      .then(([c, k]) => { setAbiertas(c.abiertas ?? []); setCuentas(k); setError(null); })
-      .catch((e) => setError(e instanceof Error ? e.message : 'No se pudieron leer las cajas.'));
+    // Cada lista por separado: quien solo paga desde su caja chica (vendedor) no ve las cuentas de caja grande.
+    api<{ abiertas: Abierta[] }>('/cajas/chica').then((c) => { setAbiertas(c.abiertas ?? []); setError(null); }).catch((e) => setError(e instanceof Error ? e.message : 'No se pudieron leer las cajas.'));
+    api<Cuenta[]>('/caja-grande/cuentas').then(setCuentas).catch(() => setCuentas([]));
   };
   useEffect(cargar, [activo]); // eslint-disable-line react-hooks/exhaustive-deps
   return { abiertas, cuentas, error, recargar: cargar };
@@ -43,11 +43,12 @@ export function disponible(o: Origen, cajas: { abiertas: Abierta[]; cuentas: Cue
  * cuelga de ella, así que se elige en un solo campo «Paga con» (Yape · BCP Cuenta soles); la cuenta sale del medio («Llega a»
  * en Medios de pago). Sin saldos a la vista. Caja chica: medio y caja abierta, como antes.
  */
-export function SelectorOrigen({ valor, onChange, cajas, medios, medio, onMedio }: {
-  valor: Origen; onChange: (o: Origen) => void; cajas: { abiertas: Abierta[]; cuentas: Cuenta[] };
+export function SelectorOrigen({ valor, onChange, cajas, medios, medio, onMedio, soloChica = false }: {
+  soloChica?: boolean; valor: Origen; onChange: (o: Origen) => void; cajas: { abiertas: Abierta[]; cuentas: Cuenta[] };
   medios: MedioPago[]; medio: string; onMedio: (m: string) => void;
 }) {
-  const deCaja = (c: string) => medios.filter((m) => c !== 'CHICA' || m.cajaChica);
+  // Desde la caja chica: su efectivo o un medio con n.° de operación (Yape, transferencia), que sale de su cuenta.
+  const deCaja = (c: string) => medios.filter((m) => c !== 'CHICA' || m.cajaChica || m.requiereOperacion);
   const cambiarCaja = (caja: 'CHICA' | 'GRANDE') => {
     const ms = deCaja(caja);
     const m = ms.some((x) => x.codigo === medio) ? medio : (ms[0]?.codigo ?? '');
@@ -60,7 +61,7 @@ export function SelectorOrigen({ valor, onChange, cajas, medios, medio, onMedio 
     <>
       <label className="field"><span className="field__label">Caja</span>
         <select className="field__input" value={valor.caja} onChange={(e) => cambiarCaja(e.target.value as 'CHICA' | 'GRANDE')}>
-          <option value="GRANDE">Caja grande</option>
+          {!soloChica && <option value="GRANDE">Caja grande</option>}
           <option value="CHICA" disabled={!cajas.abiertas.length}>Caja chica{cajas.abiertas.length ? '' : ' (ninguna abierta)'}</option>
         </select></label>
       {valor.caja === 'GRANDE' ? (<>

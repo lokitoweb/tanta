@@ -4,7 +4,7 @@ import { q, tx, uno, num, type Cliente } from '../db.js';
 import { autenticar, exigir, error } from '../seguridad.js';
 import { auditar } from '../auditoria.js';
 import { emitirEvento } from './sistema.js';
-import { avisar } from './notificaciones.js';
+import { avisar, resolver } from './notificaciones.js';
 import { medioPago, exigirOperacion } from './catalogos.js';
 import { moverCaja, cuentaEfectivo } from './cajaGrande.js';
 import { guardarImagen } from './sistema.js';
@@ -365,7 +365,7 @@ export async function rutasCobranza(app: FastifyInstance) {
       detalle: { fecha, total: r.total, efectivo: r.efectivo, entregado: p.data.efectivoEntregado, complementaria }, ip: req.ip });
     const dif = p.data.efectivoEntregado - r.efectivo;
     avisar([{ permiso: 'caja.rendiciones' }], { tipo: 'cobranza', titulo: `Rendición${complementaria ? ' complementaria' : ''} de ${req.usuario!.nombre}`,
-      cuerpo: `${fecha} · cobró S/ ${r.total.toFixed(2)} · entrega S/ ${p.data.efectivoEntregado.toFixed(2)} en efectivo${Math.abs(dif) > 0.009 ? ` (diferencia S/ ${dif.toFixed(2)})` : ''}`, ruta: '/ventas/cobranza' });
+      cuerpo: `${fecha} · cobró S/ ${r.total.toFixed(2)} · entrega S/ ${p.data.efectivoEntregado.toFixed(2)} en efectivo${Math.abs(dif) > 0.009 ? ` (diferencia S/ ${dif.toFixed(2)})` : ''}`, ruta: '/ventas/cobranza', ref: `rendicion:${fila.id}` });
     return reply.code(201).send({ id: fila.id, estado: fila.estado, fecha, complementaria, ...r });
   });
 
@@ -410,6 +410,7 @@ export async function rutasCobranza(app: FastifyInstance) {
     const dif = Number((p.data.efectivoRecibido - num(r.efectivo_esperado)).toFixed(2));
     await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: 'RENDICION_RECIBIDA', entidad: 'rendicion_cobranza', entidadId: id,
       detalle: { fecha: r.fecha, recibido: p.data.efectivoRecibido, diferencia: dif }, ip: req.ip });
+    resolver(`rendicion:${id}`);
     avisar([{ usuarioId: r.vendedor_id }], { tipo: 'cobranza', titulo: 'Rendición recibida',
       cuerpo: `Caja recibió tu rendición del ${r.fecha}: S/ ${p.data.efectivoRecibido.toFixed(2)} en efectivo${Math.abs(dif) > 0.009 ? ` · diferencia S/ ${dif.toFixed(2)}` : ' · cuadra'}.`, ruta: '/ventas/cobranza' });
     return { id, estado: 'RECIBIDA', diferencia: dif };
@@ -547,16 +548,26 @@ export async function rutasCobranza(app: FastifyInstance) {
       WHERE d.fecha < $1::date ORDER BY d.fecha DESC, u.nombre LIMIT 60`, [fecha]);
     // Liquidación diaria: lo cobrado frente a lo que salió ese día (gastos y pagos a proveedores), por medio de pago.
     const salidas = await q<Record<string, string>>(`
-      SELECT 'GASTO' origen, g.codigo, g.concepto, coalesce(t.nombre, 'Costo') tipo, g.medio_pago medio, g.monto
+      SELECT 'GASTO' origen, g.codigo, g.concepto, coalesce(t.nombre, 'Costo') tipo, g.medio_pago medio, g.monto,
+             nullif(concat_ws(' ', g.doc_tipo, g.doc_serie, g.doc_numero), '') documento, g.usuario_id, CASE WHEN g.caja = 'CHICA' THEN 'Caja chica' ELSE 'Caja grande' END caja
       FROM core.pago_costo g LEFT JOIN core.tipo_gasto t ON t.codigo = g.tipo_gasto WHERE g.estado = 'VIGENTE' AND g.fecha_operacion = $1::date
       UNION ALL
-      SELECT 'COMPRA', x.codigo, 'Pago de ' || k.codigo, 'Pago a proveedor', x.medio_pago, x.monto
+      SELECT 'COMPRA', x.codigo, 'Pago de ' || k.codigo, 'Pago a proveedor', x.medio_pago, x.monto, nullif(concat_ws(' ', k.doc_tipo, k.serie, k.nro), ''), x.usuario_autoriza,
+             CASE WHEN x.caja = 'CHICA' THEN 'Caja chica' ELSE 'Caja grande' END
       FROM core.pago_compra x JOIN core.compra k ON k.id = x.compra_id WHERE x.estado = 'VIGENTE' AND (x.fecha_pago AT TIME ZONE 'America/Lima')::date = $1::date ORDER BY 1, 2`, [fecha]);
-    const gastos = salidas.map((g) => ({ origen: g.origen, codigo: g.codigo, concepto: g.concepto, tipo: g.tipo, medio: g.medio, monto: num(g.monto) }));
+    const gastos = salidas.map((g) => ({ origen: g.origen, codigo: g.codigo, concepto: g.concepto, tipo: g.tipo, medio: g.medio, monto: num(g.monto),
+      documento: g.documento, usuarioId: g.usuario_id, caja: g.caja }));
+    // REQ-04 (informe final): cada cobro del día (recibo, cliente, medio y monto), para el detalle y la liquidación impresa.
+    const cobros = await q<Record<string, string>>(`SELECT coalesce(r.numero, 'Cobro') recibo, cl.nombre cliente, b.medio, sum(b.monto) monto, b.registrado_por vendedor_id,
+        to_char(min(b.creado_en) AT TIME ZONE 'America/Lima', 'HH24:MI') hora, bool_or(b.apertura_id IS NOT NULL) en_caja_chica
+      FROM core.cobranza b JOIN core.cuenta_por_cobrar x ON x.id = b.cxc_id JOIN core.cliente cl ON cl.id = x.cliente_id LEFT JOIN core.recibo r ON r.id = b.recibo_id
+      WHERE b.estado = 'VIGENTE' AND (b.creado_en AT TIME ZONE 'America/Lima')::date = $1::date
+      GROUP BY r.numero, cl.nombre, b.medio, b.registrado_por, CASE WHEN r.numero IS NULL THEN b.id END ORDER BY min(b.creado_en)`, [fecha]);
     const totalIngresos = lineas.reduce((s, l) => s + l.monto, 0), totalGastos = gastos.reduce((s, g) => s + g.monto, 0);
     const gastosPorMedio = Object.entries(gastos.reduce<Record<string, number>>((a, g) => ({ ...a, [g.medio]: (a[g.medio] ?? 0) + g.monto }), {})).map(([medio, monto]) => ({ medio, monto }));
     return { fecha, total: totalIngresos, porMedio, lineas, vendedores: await resumenDia(fecha), conCajaAbierta: abiertas.map((x) => x.id),
       cajasChicas: enCaja.map((x) => ({ codigo: x.codigo, estado: x.estado, vendedorId: x.vendedor_id, vendedor: x.vendedor, pagos: num(x.pagos), monto: num(x.monto) })),
+      cobros: cobros.map((x) => ({ recibo: x.recibo, cliente: x.cliente, medio: x.medio, monto: num(x.monto), vendedorId: x.vendedor_id, hora: x.hora, enCajaChica: Boolean(x.en_caja_chica) })),
       liquidacion: { ingresos: porMedio, gastos: gastosPorMedio, detalleGastos: gastos, totalIngresos, totalGastos, neto: Number((totalIngresos - totalGastos).toFixed(2)) },
       pendientes: pendientes.map((x) => ({ fecha: x.fecha, vendedorId: x.vendedor_id, vendedor: x.vendedor, total: num(x.total), estado: x.estado ?? 'SIN_RENDIR' })) };
   });
@@ -604,7 +615,7 @@ export async function rutasCobranza(app: FastifyInstance) {
     const r = await uno<{ id: string }>('INSERT INTO core.descuento_aprobacion (solicitado_por, cliente_id, porcentaje, motivo) VALUES ($1,$2,$3,$4) RETURNING id',
       [req.usuario!.id, p.data.clienteId ?? null, p.data.porcentaje, p.data.motivo]);
     await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: 'DESCUENTO_SOLICITADO', entidad: 'descuento_aprobacion', entidadId: r!.id, detalle: p.data, ip: req.ip });
-    avisar([{ permiso: 'descuentos.aprobar' }], { tipo: 'descuento', titulo: 'Descuento por aprobar', cuerpo: `${req.usuario!.nombre} pide ${Math.round(p.data.porcentaje * 100)} %${p.data.paraStock ? ' en una venta de stock' : ''}: ${p.data.motivo}`, ruta: '/ventas/aprobaciones' });
+    avisar([{ permiso: 'descuentos.aprobar' }], { tipo: 'descuento', ref: `descuento:${r!.id}`, titulo: 'Descuento por aprobar', cuerpo: `${req.usuario!.nombre} pide ${Math.round(p.data.porcentaje * 100)} %${p.data.paraStock ? ' en una venta de stock' : ''}: ${p.data.motivo}`, ruta: '/ventas/aprobaciones' });
     return reply.code(201).send({ id: r!.id, estado: 'PENDIENTE' });
   });
 
@@ -629,6 +640,7 @@ export async function rutasCobranza(app: FastifyInstance) {
       WHERE id = $1 AND estado = 'PENDIENTE' AND solicitado_por IS DISTINCT FROM $3 RETURNING solicitado_por, porcentaje`, [id, p.data.aprobar ? 'APROBADA' : 'RECHAZADA', req.usuario!.id]);
     if (!r) return reply.code(409).send(error(409, 'YA_RESUELTA', 'La solicitud ya fue resuelta o es tuya (otra persona debe aprobarla).'));
     await auditar({ actorId: req.usuario!.id, actor: req.usuario!.nombre, rol: req.usuario!.rol, accion: p.data.aprobar ? 'DESCUENTO_APROBADO' : 'DESCUENTO_RECHAZADO', entidad: 'descuento_aprobacion', entidadId: id, detalle: { porcentaje: num(r.porcentaje) }, ip: req.ip });
+    resolver(`descuento:${id}`);
     avisar([{ usuarioId: r.solicitado_por }], { tipo: 'descuento', titulo: 'Descuento', cuerpo: `Tu descuento de ${Math.round(num(r.porcentaje) * 100)} % fue ${p.data.aprobar ? 'aprobado (24 h)' : 'rechazado'}`, ruta: '/ventas/pedidos' });
     return { id, estado: p.data.aprobar ? 'APROBADA' : 'RECHAZADA' };
   });
